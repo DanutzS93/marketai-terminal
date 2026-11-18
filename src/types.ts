@@ -265,6 +265,7 @@ export interface UserProfile {
     minRiskReward?: number;
     tp1ScaleOut?: number;
     autoBreakEven?: boolean;
+    stopTradingOnLoss?: boolean;
     trailingStop?: boolean;
     trailingStopPoints?: number;
     trailingStopBaseAsset?: InstrumentId;
