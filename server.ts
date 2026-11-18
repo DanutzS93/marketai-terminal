@@ -419,7 +419,7 @@ function ensureUserBridgeAccounts(user: StoredUser): BridgeAccount[] {
     acc1.apiKey = primaryMt5Key;
     didChange = true;
   }
-  if (!acc1.accountNumber && user.mt5AccountNumber) {
+  if (user.mt5AccountNumber && acc1.accountNumber !== user.mt5AccountNumber) {
     acc1.accountNumber = user.mt5AccountNumber;
     acc1.accountServer = user.mt5AccountServer;
     acc1.accountCompany = user.mt5AccountCompany;
@@ -437,7 +437,7 @@ function ensureUserBridgeAccounts(user: StoredUser): BridgeAccount[] {
   // Slot 3: Cont 3 (NinjaTrader 8 by default)
   const defaultKey3 = primaryNtKey || generateBridgeKey('nt8_live', user.id, 'acc3');
   const acc3 = getOrCreateSlot(3, 'Cont 3 (NinjaTrader 8)', 'NINJATRADER', defaultKey3);
-  if (acc3.platform === 'NINJATRADER' && !acc3.accountNumber && user.ninjaTraderAccountNumber) {
+  if (acc3.platform === 'NINJATRADER' && user.ninjaTraderAccountNumber && acc3.accountNumber !== user.ninjaTraderAccountNumber) {
     acc3.accountNumber = user.ninjaTraderAccountNumber;
     acc3.accountServer = user.ninjaTraderAccountName;
     acc3.accountCurrency = user.ninjaTraderAccountCurrency;
