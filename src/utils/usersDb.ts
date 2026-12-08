@@ -77,7 +77,6 @@ export interface StoredUser {
   tradeJournal?: any[];
   deletedSignalIds?: string[];
   deletedJournalTradeIds?: string[];
-  customRules?: any[];
   accountBalance?: number;
   equity?: number;
   leverage?: number;
@@ -419,7 +418,6 @@ export async function initUsersDbCache(): Promise<void> {
                 ...mergedUsers[sbUser.id],
                 ...sbUser,
                 signals: sbUser.signals?.length ? sbUser.signals : mergedUsers[sbUser.id].signals,
-                customRules: sbUser.customRules?.length ? sbUser.customRules : mergedUsers[sbUser.id].customRules,
                 tradeJournal: sbUser.tradeJournal?.length ? sbUser.tradeJournal : mergedUsers[sbUser.id].tradeJournal,
               };
             } else {
@@ -454,7 +452,6 @@ export async function initUsersDbCache(): Promise<void> {
         status: 'active',
         subscriptionExpiresAt: '2099-12-31T23:59:59.000Z',
         signals: [],
-        customRules: [],
         apiKeys: {},
         tradeJournal: [],
       };

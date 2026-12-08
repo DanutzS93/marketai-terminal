@@ -846,7 +846,6 @@ app.post('/api/auth/register', async (req, res) => {
     subscriptionExpiresAt: expiresAt,
     subscriptionTier: signupTier,
     signals: [],
-    customRules: [],
     apiKeys: {},
   };
 
@@ -1056,7 +1055,6 @@ app.get('/api/user/sync-data', (req, res) => {
     success: true,
     signals: cleanSignals,
     deletedSignalIds: deletedIds,
-    customRules: user.customRules || [],
     tradeJournal: (user.tradeJournal || []).filter((t: any) => {
       if (!t || isDemoOrSampleTrade(t)) return false;
       const delSet = new Set(user.deletedJournalTradeIds || []);
@@ -1076,7 +1074,7 @@ app.post('/api/user/sync-data', async (req, res) => {
   const token = authHeader?.replace('Bearer ', '').trim();
   if (!token) return res.status(401).json({ error: 'Neautorizat' });
 
-  const { signals, customRules, apiKeys, deletedSignalIds, deletedJournalTradeIds, riskSettings, leverage, accountBalance, tradeJournal } = req.body;
+  const { signals, apiKeys, deletedSignalIds, deletedJournalTradeIds, riskSettings, leverage, accountBalance, tradeJournal } = req.body;
   const users = loadUsersDb();
   const user = findUserByAuthToken(token, users);
   if (!user) return res.status(401).json({ error: 'Sesiune nevalidă.' });
@@ -1138,7 +1136,6 @@ app.post('/api/user/sync-data', async (req, res) => {
     );
   }
 
-  if (Array.isArray(customRules)) user.customRules = customRules;
   if (Array.isArray(tradeJournal)) {
     const delSet = new Set(user.deletedJournalTradeIds || []);
     const existingJournalMap = new Map<string, any>();
@@ -1705,8 +1702,7 @@ app.post('/api/admin/users/create', async (req, res) => {
       subscriptionTier: tier,
       subscriptionExpiresAt: expiresAt,
       signals: [],
-      customRules: [],
-      apiKeys: {},
+        apiKeys: {},
     };
     users[userId] = newUser;
     await saveUsersDb(users, userId);
@@ -6795,315 +6791,6 @@ async function attachSignalToUser(req: express.Request, signal: any) {
     console.warn('Failed to attach signal to user:', err);
   }
 }
-
-// API Route: Generate Custom Rules Signal (Secțiunea Regulilor Personalizate)
-app.post('/api/generate-custom-rule-signal', async (req, res) => {
-  try {
-    const { rule, lang = 'ro', bypassMarketCheck = false } = req.body;
-    const isEn = lang === 'en';
-
-    // 1. Authentication and Authorization Check
-    const authHeader = req.headers.authorization;
-    const token = authHeader?.replace('Bearer ', '').trim();
-    const customKey = (req.headers['x-gemini-api-key'] as string) || req.body?.geminiApiKey;
-
-    let requestingUser: StoredUser | null = null;
-    if (token) {
-      const users = loadUsersDb();
-      requestingUser = findUserByAuthToken(token, users);
-    }
-
-    if (!requestingUser && !customKey) {
-      return res.status(401).json({
-        error: 'UNAUTHORIZED_AI_ACCESS',
-        message: isEn
-          ? 'Authentication required or custom Gemini API Key required to generate signals.'
-          : 'Autentificare necesară sau cheie API Gemini personalizată necesară pentru generarea de semnale.',
-      });
-    }
-
-    if (requestingUser) {
-      if (requestingUser.status === 'blocked') {
-        return res.status(403).json({
-          error: 'ACCOUNT_BLOCKED',
-          message: isEn ? 'Your account has been blocked.' : 'Contul tău a fost blocat de administrator.',
-        });
-      }
-      if (!isSubscriptionActive(requestingUser)) {
-        return res.status(403).json({
-          error: 'SUBSCRIPTION_EXPIRED',
-          isExpired: true,
-          message: isEn
-            ? 'Your subscription has expired. Please renew your subscription to generate AI signals.'
-            : 'Abonamentul tău a expirat. Te rugăm să reînnoiești abonamentul pentru a genera semnale AI.',
-        });
-      }
-      if (getEffectiveTier(requestingUser) === 'basic') {
-        return res.status(403).json({
-          error: 'TIER_NOT_ALLOWED',
-          message: isEn ? 'Custom rules are available only in the Gold and Diamond packages.' : TIER_RULES_DENIED_MSG,
-        });
-      }
-    }
-
-    // 2. AI Request Rate Limiting (max 15 requests/min)
-    const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || req.socket.remoteAddress || 'unknown';
-    const rateLimitKey = requestingUser ? `usr_${requestingUser.id}` : `ip_${clientIp}`;
-    if (!checkAiRateLimit(rateLimitKey)) {
-      return res.status(429).json({
-        error: 'RATE_LIMIT_EXCEEDED',
-        message: isEn
-          ? 'Rate limit exceeded: Please wait a moment before generating more AI signals.'
-          : 'Ai depășit limita de cereri AI: Te rugăm să aștepți un moment înainte de a genera alte semnale.',
-      });
-    }
-
-    if (isMarketClosedServer() && !bypassMarketCheck) {
-      return res.status(400).json({
-        error: 'MARKET_CLOSED',
-        isClosed: true,
-        message: isEn
-          ? 'Market is closed for the weekend. Live signal generation will resume Monday at 01:00 AM.'
-          : 'Piața este închisă pentru weekend. Generarea de semnale live se va relua Luni de la ora 01:00.',
-      });
-    }
-
-    if (!rule || !rule.instrumentId) {
-      return res.status(400).json({ error: isEn ? 'Custom rules incomplete.' : 'Regulile personalizate introduse sunt incomplete.' });
-    }
-
-    const instrumentId = (['NASDAQ', 'SPX500', 'DOW_JONES', 'GOLD', 'NQ_F', 'ES_F', 'YM_F', 'GC_F', 'EURUSD', 'GBPUSD', 'USDJPY'].includes(rule.instrumentId) ? rule.instrumentId : 'NASDAQ') as 'NASDAQ' | 'SPX500' | 'DOW_JONES' | 'GOLD' | 'NQ_F' | 'ES_F' | 'YM_F' | 'GC_F' | 'EURUSD' | 'GBPUSD' | 'USDJPY';
-    const liveData = await getRealLiveMarketData();
-    const quote = liveData[
-      instrumentId === 'NASDAQ' ? 'nasdaq' :
-      instrumentId === 'SPX500' ? 'spx500' :
-      instrumentId === 'DOW_JONES' ? 'dow' :
-      instrumentId === 'GOLD' ? 'gold' :
-      instrumentId === 'NQ_F' ? 'nq_f' :
-      instrumentId === 'ES_F' ? 'es_f' :
-      instrumentId === 'YM_F' ? 'ym_f' :
-      instrumentId === 'GC_F' ? 'gc_f' :
-      instrumentId === 'EURUSD' ? 'eurusd' :
-      instrumentId === 'GBPUSD' ? 'gbpusd' :
-      'usdjpy'
-    ];
-
-    if (!quote) {
-      return res.status(503).json({ error: isEn ? 'Real live market data unavailable.' : 'Cotatorul real de piață este indisponibil.' });
-    }
-
-    const timeframe = rule.timeframe || '1h';
-    const rrTarget = rule.riskRewardTarget || '1:2.5';
-    const notesStr = rule.notes || '';
-
-    const geminiClient = getGeminiClient(req);
-
-    if (!geminiClient) {
-      return res.status(400).json({
-        error: 'MISSING_GEMINI_API_KEY',
-        message: isEn
-          ? 'Gemini API Key required to generate signals. Please configure it in the API Keys menu.'
-          : 'Cheia API Gemini este obligatorie pentru a genera semnale. Vă rugăm să o introduceți în meniul Chei API.',
-      });
-    }
-
-    try {
-        const prompt = `You are an institutional trading algorithm evaluating CUSTOM TRADER RULES.
-Language requirement: Generate all output text in ${isEn ? 'ENGLISH' : 'ROMANIAN'}.
-
-REAL-TIME MARKET DATA:
-Asset: ${quote.name} (${quote.symbol})
-Live Price: $${quote.price}
-RSI (14): ${quote.rsi}
-EMA 20: $${quote.ema20} | SMA 50: $${quote.sma50} | SMA 200: $${quote.sma200}
-MACD Histogram: ${quote.macd.histogram}
-
-USER CUSTOM RULES:
-- Timeframe: ${timeframe}
-- RSI Condition: ${rule.rsiCondition || 'None'} (Custom value: ${rule.rsiCustomValue || 'N/A'})
-- Moving Average Condition: ${rule.maCondition || 'None'}
-- MACD Condition: ${rule.macdCondition || 'None'}
-- Price Structure Condition: ${rule.priceLevelCondition || 'None'} (Target level: ${rule.customPriceLevel || 'N/A'})
-- Target R:R Ratio: ${rrTarget}
-- Trader Notes: "${notesStr}"
-
-KEY ZONES & ORDER EXECUTION TYPE MANDATE:
-The current live market price is EXACTLY $${quote.price}.
-Analyze market structure vs trader rules to output the optimal execution type:
-- "Buy Limit" -> Key support / Order Block / FVG discount zone BELOW $${quote.price} (anticipating pullback & reversal upward). "entryPrice" MUST be strictly BELOW $${quote.price}.
-- "Sell Limit" -> Key resistance / Order Block / FVG premium zone ABOVE $${quote.price} (anticipating rally & reversal downward). "entryPrice" MUST be strictly ABOVE $${quote.price}.
-- "Buy Stop" -> Breakout continuation above resistance ceiling. "entryPrice" MUST be strictly ABOVE $${quote.price}.
-- "Sell Stop" -> Breakdown continuation below support floor. "entryPrice" MUST be strictly BELOW $${quote.price}.
-- "Market Execution" -> High tick momentum impulse active at this exact second ($${quote.price}).
-
-ANALYSIS STRUCTURE REQUIREMENT:
-CRITICAL FOR ULTRA-FAST EXECUTION: Output dense, punchy, professional sentences. Avoid essay filler.
-The "rationale" field MUST follow this exact 3-step structured format (written in ${isEn ? 'English' : 'Romanian'}, exactly 1-2 punchy sentences per step):
-
-1. 📡 LSE (Tick-by-Tick Feed):
-[Describe tick stream context and live price behavior at $${quote.price}]
-
-2. ⚙️ ALGORITHMIC ENGINE (SMC & Core Technical Indicators):
-[Detail objective SMC detection: BOS, CHoCH, FVG, Order Blocks, Liquidity Sweeps, EMA 20/50 alignment, ATR, and custom rule evaluation for RSI, MA, MACD]
-
-3. 🧠 GEMINI AI SYNTHESIS & RECOMMENDATION:
-[Interpret user custom rules vs live market structure, explain why the setup is valid, and provide actionable trading advice in clear language.]
-
-Generate valid JSON output:
-{
-  "type": "STRONG_BUY" or "BUY" or "SELL" or "STRONG_SELL" (CRITICAL: Trade order type must have an actionable direction - BUY or SELL. NEVER output NEUTRAL here. If suggesting a Buy Limit at support the type is BUY/STRONG_BUY; if suggesting a Sell Limit at resistance the type is SELL/STRONG_SELL),
-  "executionType": "Market Execution" or "Buy Limit" or "Sell Limit" or "Buy Stop" or "Sell Stop",
-  "titleRo": "Titlu semnal regulă personalizată în română",
-  "titleEn": "Custom Rule Signal Title in English",
-  "entryPrice": number,
-  "entryRangeMin": number,
-  "entryRangeMax": number,
-  "stopLoss": number,
-  "targetPrice1": number,
-  "targetPrice2": number,
-  "targetPrice3": number,
-  "riskRewardRatio": "${rrTarget}",
-  "confidencePercent": number between 66 and 96 based on technical rule confluence and indicator alignment,
-  "summaryRo": "Rezumat concis explicând potrivirea regulilor cu prețul curent de $${quote.price} în română (1-2 propoziții)",
-  "summaryEn": "Concise summary explaining custom rules match with live price $${quote.price} in English (1-2 sentences)",
-  "rationaleRo": "Analiză structurată în 3 pași în limba română (1-2 propoziții per pas).",
-  "rationaleEn": "Full 3-step structured rationale in English (1-2 sentences per step).",
-  "keyLevels": {
-    "resistance": [number, number],
-    "support": [number, number]
-  },
-  "indicators": {
-    "rsiStatus": "RSI status",
-    "macdStatus": "MACD status",
-    "movingAverages": "MA status",
-    "volatility": "Optimal"
-  },
-  "macroFactors": ["Factor 1", "Factor 2"]
-}`;
-
-        const response = await callGeminiWithRetry(geminiClient, {
-          model: 'gemini-flash-lite-latest',
-          contents: prompt,
-          config: {
-            responseMimeType: 'application/json',
-            temperature: 0.2,
-            maxOutputTokens: 1200,
-          },
-        });
-
-        const parsedData = parseGeminiJsonResponse(response.text);
-        let entryPrice = parsedData.entryPrice || quote.price;
-
-        const rawType = String(parsedData.type || '').toUpperCase();
-        const rawExec = String(parsedData.executionType || '').toUpperCase();
-        const rawTitle = String(parsedData.titleRo || parsedData.titleEn || parsedData.title || '').toUpperCase();
-        const rawRat = String(parsedData.rationaleRo || parsedData.rationaleEn || parsedData.rationale || '').toUpperCase();
-
-        let isBuy = true;
-        if (rawExec.includes('BUY') || rawType.includes('BUY') || rawTitle.includes('BUY LIMIT') || rawTitle.includes('BUY STOP') || rawRat.includes('BUY LIMIT')) {
-          isBuy = true;
-        } else if (rawExec.includes('SELL') || rawType.includes('SELL') || rawTitle.includes('SELL LIMIT') || rawTitle.includes('SELL STOP') || rawRat.includes('SELL LIMIT')) {
-          isBuy = false;
-        } else if (parsedData.targetPrice1 && parsedData.entryPrice && parsedData.targetPrice1 !== parsedData.entryPrice) {
-          isBuy = parsedData.targetPrice1 > parsedData.entryPrice;
-        } else if (parsedData.stopLoss && parsedData.entryPrice && parsedData.stopLoss !== parsedData.entryPrice) {
-          isBuy = parsedData.stopLoss < parsedData.entryPrice;
-        } else {
-          isBuy = !rawType.includes('SELL');
-        }
-
-        const signalType = isBuy
-          ? (rawType.includes('STRONG') ? 'STRONG_BUY' : 'BUY')
-          : (rawType.includes('STRONG') ? 'STRONG_SELL' : 'SELL');
-
-        const isForex5 = instrumentId === 'EURUSD' || instrumentId === 'GBPUSD' || (quote.price > 0 && quote.price < 5);
-        const isForex3 = instrumentId === 'USDJPY' || (quote.price >= 50 && quote.price < 300 && !instrumentId.includes('SPX') && !instrumentId.includes('DOW') && !instrumentId.includes('GOLD'));
-        const decimals = isForex5 ? 5 : isForex3 ? 3 : 2;
-        const defaultAtrRatio = isForex5 ? 0.006 : isForex3 ? 0.007 : 0.013;
-        const baseDailyATR = quote.atr || Number((quote.price * defaultAtrRatio).toFixed(decimals));
-        const currentTfATR = getTimeframeATR(baseDailyATR, timeframe, quote.price);
-
-        // Calibrate entry price if AI chose a Limit or Stop order but returned market price
-        if (rawExec.includes('BUY LIMIT') || (rawExec.includes('LIMIT') && isBuy)) {
-          if (entryPrice >= quote.price) {
-            entryPrice = Number((quote.price - currentTfATR * 0.4).toFixed(decimals));
-          }
-        } else if (rawExec.includes('SELL LIMIT') || (rawExec.includes('LIMIT') && !isBuy)) {
-          if (entryPrice <= quote.price) {
-            entryPrice = Number((quote.price + currentTfATR * 0.4).toFixed(decimals));
-          }
-        } else if (rawExec.includes('BUY STOP') || (rawExec.includes('STOP') && isBuy)) {
-          if (entryPrice <= quote.price) {
-            entryPrice = Number((quote.price + currentTfATR * 0.35).toFixed(decimals));
-          }
-        } else if (rawExec.includes('SELL STOP') || (rawExec.includes('STOP') && !isBuy)) {
-          if (entryPrice >= quote.price) {
-            entryPrice = Number((quote.price - currentTfATR * 0.35).toFixed(decimals));
-          }
-        }
-
-        const executionType = calculateExecutionType(signalType, entryPrice, quote.price, parsedData.executionType);
-        const slDist = calculateDynamicInstrumentTimeframeSL(instrumentId, quote.symbol, timeframe, quote.price);
-
-        const customSignal = {
-          id: `custom_sig_${Date.now()}_${instrumentId.toLowerCase()}`,
-          instrumentId,
-          instrumentName: quote.name,
-          symbol: quote.symbol,
-          type: signalType,
-          executionType: executionType,
-          currentMarketPrice: quote.price,
-          timeframe: timeframe,
-          entryPrice: entryPrice,
-          entryRangeMin: parsedData.entryRangeMin || Number((entryPrice * 0.999).toFixed(decimals)),
-          entryRangeMax: parsedData.entryRangeMax || Number((entryPrice * 1.001).toFixed(decimals)),
-          stopLoss: parsedData.stopLoss || Number((signalType.includes('BUY') ? entryPrice - slDist : entryPrice + slDist).toFixed(decimals)),
-          targetPrice1: parsedData.targetPrice1 || Number((signalType.includes('BUY') ? entryPrice + slDist * 1.2 : entryPrice - slDist * 1.2).toFixed(decimals)),
-          targetPrice2: parsedData.targetPrice2 || Number((signalType.includes('BUY') ? entryPrice + slDist * 2.5 : entryPrice - slDist * 2.5).toFixed(decimals)),
-          targetPrice3: parsedData.targetPrice3 || Number((signalType.includes('BUY') ? entryPrice + slDist * 3.5 : entryPrice - slDist * 3.5).toFixed(decimals)),
-          riskRewardRatio: parsedData.riskRewardRatio || rrTarget,
-          confidencePercent: (parsedData.confidencePercent && parsedData.confidencePercent >= 60 && parsedData.confidencePercent <= 98)
-            ? parsedData.confidencePercent
-            : calculateDynamicConfidenceScore(quote, signalType, timeframe),
-          status: 'ACTIVE' as const,
-          outcomeStatus: 'PENDING' as const,
-          firstHitMilestone: 'PENDING' as const,
-          title: parsedData.titleRo || parsedData.titleEn || parsedData.title || `Semnal Regulă Personalizată (${quote.symbol})`,
-          titleRo: parsedData.titleRo || parsedData.title || `Semnal Regulă Personalizată (${quote.symbol})`,
-          titleEn: parsedData.titleEn || parsedData.title || `Custom Rule Signal (${quote.symbol})`,
-          summary: parsedData.summaryRo || parsedData.summaryEn || parsedData.summary || `Semnal bazat pe reguli personalizate. Preț piață: $${quote.price} (${executionType}).`,
-          summaryRo: parsedData.summaryRo || parsedData.summary || `Semnal bazat pe reguli personalizate. Preț piață: $${quote.price} (${executionType}).`,
-          summaryEn: parsedData.summaryEn || parsedData.summary || `Custom rule setup evaluated on $${quote.price} (${executionType}).`,
-          rationale: parsedData.rationaleRo || parsedData.rationaleEn || parsedData.rationale || buildFallback3StepRationale(quote, instrumentId, timeframe, executionType, false),
-          rationaleRo: parsedData.rationaleRo || parsedData.rationale || buildFallback3StepRationale(quote, instrumentId, timeframe, executionType, false),
-          rationaleEn: parsedData.rationaleEn || buildFallback3StepRationale(quote, instrumentId, timeframe, executionType, true),
-          keyLevels: parsedData.keyLevels || { resistance: [quote.high * 1.008], support: [quote.low * 0.992] },
-          indicators: parsedData.indicators || {
-            rsiStatus: `RSI ${quote.rsi}`,
-            macdStatus: 'MACD evaluated',
-            movingAverages: `Price vs EMA20 ($${quote.ema20})`,
-            volatility: 'In accordance with rule',
-          },
-          macroFactors: parsedData.macroFactors || (isEn ? ['Dynamic macro environment', 'Custom risk plan'] : ['Context macroeconomic dinamic', 'Plan de risc personalizat']),
-          createdAt: new Date().toISOString(),
-        };
-
-        const validatedCustom = validateAndFixSignalPrices(customSignal, quote.price, quote.atr);
-        await attachSignalToUser(req, validatedCustom);
-        return res.json({ signal: validatedCustom });
-      } catch (aiCustomErr) {
-        console.warn('Gemini custom signal evaluation warning, falling back to deterministic calculation:', aiCustomErr);
-      }
-
-    const rawSignal = buildDeterministicSignal(instrumentId, timeframe, quote, `Custom Rules: ${notesStr}`, isEn);
-    const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr);
-    await attachSignalToUser(req, signal);
-    return res.json({ signal });
-  } catch (error: any) {
-    console.error('Custom rule signal generation error:', error);
-    res.status(500).json({ error: 'Eroare la evaluarea regulilor personalizate.' });
-  }
-});
 
 // Helper to calculate dynamic, quantitative confidence scores based on live indicators confluence
 function calculateDynamicConfidenceScore(quote: any, action: string, timeframe: string): number {
