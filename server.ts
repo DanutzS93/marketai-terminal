@@ -278,10 +278,77 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 });
 
 // Initialize Users database cache on boot (non-blocking)
-initUsersDbCache().catch((err) => console.error('Failed to init Users DB cache on boot:', err));
+initUsersDbCache()
+  .then(() => normalizeManualCloseRecords())
+  .catch((err) => console.error('Failed to init Users DB cache on boot:', err));
 
 function loadUsersDb(): Record<string, StoredUser> {
   return { ...getUsersFromCache() };
+}
+
+/**
+ * Manual closes recorded before the EA fix kept firstHitMilestone 'TP1', so the dashboard and the
+ * journal still treated them as take-profit hits. Normalizing them at boot keeps the cached copy
+ * the server writes back already correct, even when an older EA report is still in flight.
+ */
+async function normalizeManualCloseRecords(): Promise<void> {
+  try {
+    const users = loadUsersDb();
+    let repairedSignals = 0;
+    let repairedJournals = 0;
+    const touchedUsers = new Set<string>();
+
+    for (const user of Object.values(users)) {
+      if (!user || !Array.isArray(user.signals)) continue;
+      const bridged = new Set<string>((user.bridgedClosedSignalIds || []).map((id: any) => String(id)));
+
+      for (const sig of user.signals as any[]) {
+        if (sig.firstHitMilestone !== 'TP1') continue;
+        const isClosed = sig.status === 'CLOSED' || sig.closedAt !== undefined;
+        const isManual =
+          sig.isManualClose === true ||
+          sig.closedManually === true ||
+          bridged.has(String(sig.id)) ||
+          String(sig.outcomeStatus || '').startsWith('MANUAL_');
+        if (!isClosed || !isManual) continue;
+
+        const pnl = typeof sig.realizedProfit === 'number' ? sig.realizedProfit : sig.pnl;
+        sig.firstHitMilestone = 'MANUAL_CLOSE';
+        sig.outcomeStatus = pnl === undefined ? 'MANUAL_CLOSED' : pnl > 0 ? 'MANUAL_PROFIT' : pnl < 0 ? 'MANUAL_LOSS' : 'MANUAL_BE';
+        sig.isManualClose = true;
+        sig.closedManually = true;
+        repairedSignals++;
+        touchedUsers.add(user.id);
+
+        if (!Array.isArray(user.tradeJournal)) continue;
+        const entry = user.tradeJournal.find(
+          (j: any) => j && (j.linkedSignalId === sig.id || j.id === `sig_journal_${sig.id}`)
+        );
+        if (!entry) continue;
+        const money = typeof pnl === 'number' ? pnl : 0;
+        entry.status = money > 0 ? 'WIN' : money < 0 ? 'LOSS' : 'BREAKEVEN';
+        entry.outcomeLabel =
+          money > 0
+            ? `Închis manual cu profit: +$${money.toFixed(2)} ✋`
+            : money < 0
+            ? `Închis manual cu pierdere: -$${Math.abs(money).toFixed(2)} ✋`
+            : 'Închis manual la BE ($0.00) ✋';
+        entry.isManualClose = true;
+        entry.closedManually = true;
+        repairedJournals++;
+      }
+    }
+
+    for (const userId of touchedUsers) {
+      await saveUsersDb(users, userId);
+      invalidateMt5SignalsCache(userId);
+    }
+    if (repairedSignals > 0) {
+      console.log(`[Manual close normalization] Repaired ${repairedSignals} signals and ${repairedJournals} journal entries.`);
+    }
+  } catch (err) {
+    console.warn('[Manual close normalization] Failed:', err);
+  }
 }
 
 async function saveUsersDb(users: Record<string, StoredUser>, modifiedUserId?: string) {
@@ -8871,12 +8938,16 @@ app.post('/api/mt5/update', async (req, res) => {
           const isTradeCancel = status === 'CANCELLED' || milestone === 'MANUAL_CANCEL';
           // CLOSED_VIA_TERMINAL means the position was closed by a command from the dashboard, so it is
           // always a manual close even when an older EA derived TP1_HIT / SL_HIT from the PnL sign.
-          const isTradeManualClose = milestone === 'CLOSED_VIA_TERMINAL' || (!isTpOrSlOutcome && (
-            isManualClose === true || 
-            milestone === 'MANUAL_CLOSE' || 
-            (typeof outcomeStatus === 'string' && outcomeStatus.startsWith('MANUAL_')) ||
-            isTradeCancel
-          ));
+          const isTradeManualClose = milestone === 'CLOSED_VIA_TERMINAL' ||
+            target.isManualClose === true ||
+            target.closedManually === true ||
+            target.firstHitMilestone === 'MANUAL_CLOSE' ||
+            (!isTpOrSlOutcome && (
+              isManualClose === true || 
+              milestone === 'MANUAL_CLOSE' || 
+              (typeof outcomeStatus === 'string' && outcomeStatus.startsWith('MANUAL_')) ||
+              isTradeCancel
+            ));
 
           if (isTradeCancel) {
             target.status = 'CANCELLED';
