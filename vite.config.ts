@@ -37,7 +37,6 @@ export default defineConfig(() => {
           '**/.system_generated/**',
           '**/*.log',
           '**/*.zip',
-          '**/.restore_points/**',
           '**/.backups/**',
         ],
       },

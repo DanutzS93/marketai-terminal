@@ -10149,7 +10149,6 @@ async function startServer() {
             '**/.system_generated/**',
             '**/*.log',
             '**/*.zip',
-            '**/.restore_points/**',
             '**/.backups/**',
           ],
         },
