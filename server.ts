@@ -624,6 +624,7 @@ function formatUserForClient(u: StoredUser) {
       trailingStopCustomOverrides: u.riskSettings.trailingStopCustomOverrides || {},
       leverage: typeof u.riskSettings.leverage === 'number' ? u.riskSettings.leverage : 100,
       isCustomized: u.riskSettings.isCustomized === true,
+      stopTradingOnLoss: typeof u.riskSettings.stopTradingOnLoss === 'boolean' ? u.riskSettings.stopTradingOnLoss : false,
     } : {
       riskPerTrade: 1,
       maxDailyLoss: 3000,
@@ -639,6 +640,7 @@ function formatUserForClient(u: StoredUser) {
       trailingStopCustomOverrides: {},
       leverage: 100,
       isCustomized: false,
+      stopTradingOnLoss: false,
     },
     tradeJournal: (u.tradeJournal || []).filter((t: any) => {
       if (!t || isDemoOrSampleTrade(t)) return false;
@@ -8218,6 +8220,11 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     filtered = filtered.filter((s) => symbolsMatch(s.instrumentId, s.symbol, symbolParam));
   }
 
+  // stopTradingOnLoss: nu livram semnale noi catre EA (trading oprit de utilizator)
+  if (matchedUser?.riskSettings?.stopTradingOnLoss === true) {
+    filtered = [];
+  }
+
   const formattedSignals = filtered.map((s) => {
     let execType = (s.executionType || '').toUpperCase();
     let rawType = (s.type || '').toUpperCase();
@@ -8304,6 +8311,7 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     trailingStopPointsPerAsset: userRisk.trailingStopPointsPerAsset || {},
     trailingStopCustomOverrides: userRisk.trailingStopCustomOverrides || {},
     leverage: typeof userRisk.leverage === 'number' ? userRisk.leverage : (matchedUser.leverage || 100),
+    stopTradingOnLoss: userRisk.stopTradingOnLoss === true,
   };
 
   // Throttle stdout logging to at most once per 30s unless new active signals exist
@@ -9670,7 +9678,8 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
     return (s.status === 'ACTIVE' || !s.status) && (s.outcomeStatus === 'PENDING' || !s.outcomeStatus);
   });
 
-  const filtered = activeSignals.filter((s: any) => {
+  const stopTradingOnLoss = matchedUser?.riskSettings?.stopTradingOnLoss === true;
+  const filtered = stopTradingOnLoss ? [] : activeSignals.filter((s: any) => {
     if (instrumentParam === 'ALL' || !instrumentParam) return true;
     return symbolsMatch(s.instrumentId, s.symbol, instrumentParam);
   });
