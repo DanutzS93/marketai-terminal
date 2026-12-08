@@ -29,7 +29,7 @@ using NinjaTrader.NinjaScript.Indicators;
 #endregion
 
 // =========================================================================================
-//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.42 (Prop Firm & Futures Edition)
+//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.43 (Prop Firm & Futures Edition)
 //  Self-Contained C# NinjaScript Strategy with Live Risk Guard & Cloud Synchronization
 //  Compatible with: NinjaTrader 8, Apex Trader Funding, Topstep, MyFundedFutures, Bulenox
 // =========================================================================================
@@ -150,9 +150,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (State == State.Configure)
             {
-                // Recalculate on every price change so the reported daily P&L stays current between bars
-                Calculate = Calculate.OnPriceChange;
-
                 // HttpClient with custom headers
                 httpClient = new HttpClient();
                 httpClient.Timeout = TimeSpan.FromSeconds(5);
@@ -201,6 +198,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             // Strategy-only unrealized P&L, same scope as the realized P&L reported to MarketAI,
             // so a position opened manually on the account cannot affect the daily figure.
+            // Refreshed on every price change, since Calculate = Calculate.OnPriceChange is the
+            // strategy's existing default (set in State.SetDefaults) and is left untouched.
             strategyUnrealizedPnl = Position.MarketPosition != MarketPosition.Flat
                 ? Position.GetProfitLoss(Close[0], PerformanceUnit.Currency)
                 : 0;
