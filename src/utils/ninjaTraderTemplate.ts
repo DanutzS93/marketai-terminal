@@ -29,7 +29,7 @@ using NinjaTrader.NinjaScript.Indicators;
 #endregion
 
 // =========================================================================================
-//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.43 (Prop Firm & Futures Edition)
+//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.44 (Prop Firm & Futures Edition)
 //  Self-Contained C# NinjaScript Strategy with Live Risk Guard & Cloud Synchronization
 //  Compatible with: NinjaTrader 8, Apex Trader Funding, Topstep, MyFundedFutures, Bulenox
 // =========================================================================================
@@ -49,6 +49,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double lastAccountEquity = 0;
         private string activeSignalId = "";
         private double strategyUnrealizedPnl = 0;
+        private SessionIterator sessionIterator;
         #endregion
 
         #region Properties & Inputs
@@ -164,6 +165,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Print(string.Format("[MarketAI Bridge] Initialized on {0}. Polling every {1}s from: {2}", 
                     Instrument.FullName, PollIntervalSeconds, SignalsUrl));
 
+                // Session-aware day boundary (futures sessions start the previous evening)
+                sessionIterator = new SessionIterator(Bars);
+
                 // Start polling timer
                 pollTimer = new System.Threading.Timer(OnPollTimerCallback, null, 1000, PollIntervalSeconds * 1000);
 
@@ -269,10 +273,24 @@ namespace NinjaTrader.NinjaScript.Strategies
         #region Background Polling & Execution
         // Today's P&L (realized on trades closed today + unrealized on open positions),
         // reported to MarketAI so the stopTradingOnLoss rule uses the platform's own figure.
+        // Trading-session day from the chart's session template, so an overnight futures
+        // session is one day (like MT5's broker-day bar) instead of two calendar days.
+        private DateTime GetTradingDayKey(DateTime localTime)
+        {
+            try
+            {
+                if (sessionIterator != null)
+                    return sessionIterator.GetTradingDay(localTime).Date;
+            }
+            catch { }
+            return localTime.Date;
+        }
+
         private double GetTodayProfit()
         {
             double total = 0;
-            DateTime today = DateTime.Now.Date;
+            DateTime today = GetTradingDayKey(DateTime.Now);
+            DateTime earliestSessionTrade = DateTime.Now.AddDays(-2);
 
             try
             {
@@ -280,7 +298,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 for (int i = trades.Count - 1; i >= 0; i--)
                 {
                     var trade = trades[i];
-                    if (trade.Exit.Time.Date == today)
+                    // AllTrades is chronological: nothing older can belong to the current session
+                    if (trade.Exit.Time < earliestSessionTrade)
+                        break;
+                    if (GetTradingDayKey(trade.Exit.Time) == today)
                         total += trade.ProfitCurrency - (trade.Commission > 0 ? trade.Commission : 0);
                 }
             }
