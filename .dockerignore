@@ -2,7 +2,6 @@ node_modules
 dist
 .git
 .backups
-.restore_points
 *.log
 scratch
 .system_generated
