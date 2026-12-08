@@ -167,16 +167,16 @@ function sanitizeUserObj(user: StoredUser): StoredUser {
       });
   }
 
-  // Cap deletedSignalIds to most recent 150 to keep DB compact & prevent memory bloat
+  // Cap the deletion tombstones high enough that a "clear all history" is never partially
+  // forgotten (a short cap dropped the oldest ids and those signals/trades came back).
   let deletedIds = user.deletedSignalIds || [];
-  if (Array.isArray(deletedIds) && deletedIds.length > 150) {
-    deletedIds = deletedIds.slice(-150);
+  if (Array.isArray(deletedIds) && deletedIds.length > 2000) {
+    deletedIds = deletedIds.slice(-2000);
   }
 
-  // Cap deletedJournalTradeIds up to 500 to keep DB compact & permanently track deletions
   let deletedJournalIds = user.deletedJournalTradeIds || [];
-  if (Array.isArray(deletedJournalIds) && deletedJournalIds.length > 500) {
-    deletedJournalIds = deletedJournalIds.slice(-500);
+  if (Array.isArray(deletedJournalIds) && deletedJournalIds.length > 2000) {
+    deletedJournalIds = deletedJournalIds.slice(-2000);
   }
   const deletedJournalSet = new Set(deletedJournalIds);
 

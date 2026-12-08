@@ -1211,10 +1211,21 @@ app.post('/api/user/sync-data', async (req, res) => {
     }
   }
 
-  // Prevent active trades in tradeJournal from ever being purged by deletedSignalIds
+  // Prevent OPEN trades in tradeJournal from being purged by deletedSignalIds.
+  // Closed history does NOT get this protection: if the user deleted it, it must stay deleted
+  // (previously a closed journal entry silently removed its signal from deletedSignalIds,
+  // so the cleared history reappeared after the next sync).
   if (Array.isArray(user.tradeJournal) && user.deletedSignalIds) {
+    const isOpenJournalEntry = (t: any) => {
+      if (!t || t.closedAt) return false;
+      const status = String(t.status || '').toUpperCase();
+      return !['WIN', 'LOSS', 'BREAKEVEN', 'CLOSED', 'CANCELLED', 'MANUAL_CLOSED', 'MANUAL_PROFIT', 'MANUAL_LOSS', 'MANUAL_BE'].includes(status);
+    };
     const journalSigIds = new Set(
-      user.tradeJournal.map((t: any) => t.linkedSignalId || (t.id && t.id.startsWith('sig_journal_') ? t.id.replace('sig_journal_', '') : t.id)).filter(Boolean)
+      user.tradeJournal
+        .filter(isOpenJournalEntry)
+        .map((t: any) => t.linkedSignalId || (t.id && t.id.startsWith('sig_journal_') ? t.id.replace('sig_journal_', '') : t.id))
+        .filter(Boolean)
     );
     user.deletedSignalIds = user.deletedSignalIds.filter((id: string) => !journalSigIds.has(id));
   }
