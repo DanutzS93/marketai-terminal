@@ -9265,7 +9265,13 @@ app.post('/api/mt5/historical-deals-batch', async (req, res) => {
           }
         };
         const isManual = d.isManual === true || d.isManual === 'true';
-        if (isManual) {
+        // A signal already recorded as a manual close stays one: the historical sync must not
+        // relabel it as TP1_HIT / SL_HIT from the sign of the PnL.
+        const isManualClosedSignal =
+          matchedSig.isManualClose === true ||
+          matchedSig.closedManually === true ||
+          matchedSig.firstHitMilestone === 'MANUAL_CLOSE';
+        if (isManual || isManualClosedSignal) {
           setField('outcomeStatus', netProfit > 0 ? 'MANUAL_PROFIT' : (netProfit < 0 ? 'MANUAL_LOSS' : 'MANUAL_BE'));
           setField('isManualClose', true);
           setField('closedManually', true);
