@@ -1,4 +1,4 @@
-export const MT5_EA_VERSION = '4.95';
+export const MT5_EA_VERSION = '4.96';
 
 export function getMql5EaCode(
   mt5Endpoint: string,
@@ -48,10 +48,7 @@ input int      InpMaxTradesPerSymbol    = 50;             // Max Concurrent trad
 
 input group "=== [5] Position Management & Smart Trailing ==="
 input bool     InpAutoBreakEven         = true;           // Auto close 100% of the position at TP1 (1.2R full close)
-input bool     InpSmartTrailingStop     = false;          // Dynamic Trailing Stop to lock in running trend profits
-input int      InpTrailTriggerPoints    = 150;            // Points in profit required to activate Trailing Stop
-input int      InpTrailDistancePoints   = 200;            // Distance in points behind current price to trail SL
-input int      InpTrailStepPoints       = 50;             // Step in points before moving SL again
+input bool     InpSmartTrailingStop     = false;          // Dynamic Trailing Stop to lock in running trend profits (distance comes from the web Risk page)
 
 //+------------------------------------------------------------------+
 //| RUNTIME STATE VARIABLES                                          |
@@ -157,7 +154,6 @@ int    liveMaxTradesPerSymbol = 50;
 bool   liveAutoBreakEven      = false;
 bool   liveTrailingStop       = false;
 bool   liveStopTradingOnLoss  = false;
-int    liveTrailDistancePoints = InpTrailDistancePoints;
 double liveTrailDistancePrice  = 0.0;   // Distance in PRICE units, sent by the risk page settings
 int    liveMinConfidence      = 75;
 
@@ -827,48 +823,8 @@ void UpdateRiskRulesFromJson(string json)
    string stopTradingOnLossStr = ExtractJsonNestedValue(json, "riskRules", "stopTradingOnLoss");
    if(stopTradingOnLossStr != "") liveStopTradingOnLoss = (stopTradingOnLossStr == "true");
 
-   string targetSymbol = (InpBrokerSymbol != "") ? InpBrokerSymbol : _Symbol;
-   string symUp = targetSymbol;
-   StringToUpper(symUp);
-   
-   string assetSpecificPoints = "";
-   if(StringFind(symUp, "XAU") >= 0 || StringFind(symUp, "GOLD") >= 0)
-      assetSpecificPoints = ExtractJsonNestedValue(json, "riskRules", "trailingStopPointsPerAsset.GOLD");
-   else if(StringFind(symUp, "NAS") >= 0 || StringFind(symUp, "USTEC") >= 0 || StringFind(symUp, "100") >= 0)
-      assetSpecificPoints = ExtractJsonNestedValue(json, "riskRules", "trailingStopPointsPerAsset.NASDAQ");
-   else if(StringFind(symUp, "SPX") >= 0 || StringFind(symUp, "US500") >= 0 || StringFind(symUp, "ES") >= 0)
-      assetSpecificPoints = ExtractJsonNestedValue(json, "riskRules", "trailingStopPointsPerAsset.SPX500");
-   else if(StringFind(symUp, "US30") >= 0 || StringFind(symUp, "DJ") >= 0 || StringFind(symUp, "DOW") >= 0 || StringFind(symUp, "YM") >= 0)
-   {
-      assetSpecificPoints = ExtractJsonNestedValue(json, "riskRules", "trailingStopPointsPerAsset.YM_F");
-      if(assetSpecificPoints == "")
-         assetSpecificPoints = ExtractJsonNestedValue(json, "riskRules", "trailingStopPointsPerAsset.DOW_JONES");
-   }
-   else if(StringFind(symUp, "EURUSD") >= 0)
-      assetSpecificPoints = ExtractJsonNestedValue(json, "riskRules", "trailingStopPointsPerAsset.EURUSD");
-   else if(StringFind(symUp, "GBPUSD") >= 0)
-      assetSpecificPoints = ExtractJsonNestedValue(json, "riskRules", "trailingStopPointsPerAsset.GBPUSD");
-   else if(StringFind(symUp, "USDJPY") >= 0)
-      assetSpecificPoints = ExtractJsonNestedValue(json, "riskRules", "trailingStopPointsPerAsset.USDJPY");
-
-   if(assetSpecificPoints != "")
-   {
-      double ptsVal = StringToDouble(assetSpecificPoints);
-      if(StringFind(symUp, "XAU") >= 0 || StringFind(symUp, "GOLD") >= 0)
-         liveTrailDistancePoints = (int)MathRound(ptsVal * 100);
-      else if(StringFind(symUp, "EURUSD") >= 0 || StringFind(symUp, "GBPUSD") >= 0 || StringFind(symUp, "USDJPY") >= 0)
-         liveTrailDistancePoints = (int)MathRound(ptsVal * 10);
-      else
-         liveTrailDistancePoints = (int)MathRound(ptsVal);
-   }
-   else
-   {
-      string trailingStopPointsStr = ExtractJsonNestedValue(json, "riskRules", "trailingStopPoints");
-      if(trailingStopPointsStr != "") liveTrailDistancePoints = (int)StringToInteger(trailingStopPointsStr);
-   }
-
    // Exact distance in price units for THIS symbol, resolved server-side from the risk page
-   // settings (per-instrument value / override). 0 = no value sent, fall back to points above.
+   // settings (per-instrument value / override). 0 = no value sent, so trailing stays off.
    string trailDistPriceStr = ExtractJsonNestedValue(json, "riskRules", "trailingStopDistancePrice");
    if(trailDistPriceStr != "") liveTrailDistancePrice = StringToDouble(trailDistPriceStr);
    
