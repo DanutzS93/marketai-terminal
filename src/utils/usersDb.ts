@@ -102,6 +102,8 @@ export interface StoredUser {
   };
   mt5ProcessedSignalIds?: string[];
   ninjaTraderProcessedSignalIds?: string[];
+  /** Signals closed manually from the dashboard, broadcast to MT5/NT8 as cancelled_ids without hiding them. */
+  bridgedClosedSignalIds?: string[];
   bridgeAccounts?: BridgeAccount[];
   tradeScheduler?: TradeSchedulerConfig;
 }

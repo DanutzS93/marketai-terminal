@@ -43,6 +43,23 @@ let serverActiveSignals: any[] = [];
 const serverCancelledSignalIds = new Set<string>();
 
 /**
+ * Registers a manually closed signal so the MT5 / NinjaTrader EAs receive its ID in cancelled_ids
+ * and close the live position or delete the pending order. The ID stays in user.signals, so the
+ * closed trade keeps showing in the dashboard history.
+ */
+function queueBridgeClose(user: StoredUser, signalId: string): void {
+  if (!user || !signalId) return;
+  if (!Array.isArray(user.bridgedClosedSignalIds)) user.bridgedClosedSignalIds = [];
+  if (!user.bridgedClosedSignalIds.includes(signalId)) {
+    user.bridgedClosedSignalIds.push(signalId);
+  }
+  // Keep the broadcast list bounded, same as the deleted/cancelled slices.
+  if (user.bridgedClosedSignalIds.length > 200) {
+    user.bridgedClosedSignalIds = user.bridgedClosedSignalIds.slice(-150);
+  }
+}
+
+/**
  * Checks and auto-cancels unactivated signals for a user when market close cutoff arrives
  * (23:00 Romania time / 1 hour before market daily session close).
  * Marks them CANCELLED and adds them to deletedSignalIds so MT5 and NinjaTrader delete them immediately.
@@ -1445,6 +1462,12 @@ app.post('/api/user/close-trade', async (req, res) => {
     }
   }
 
+  // Broadcast the close to the MT5 / NinjaTrader bridges: the EAs only close or delete their
+  // positions and pending orders for IDs that arrive in cancelled_ids. A manual close used to
+  // only set the signal to CLOSED, so live positions stayed open in MT5. Kept in a separate list
+  // so the closed trade stays visible in the dashboard (deletedSignalIds hides it everywhere).
+  if (targetSig) queueBridgeClose(user, String(signalId));
+
   // Also update active server signals if running
   serverActiveSignals = serverActiveSignals.map((s) => {
     if (s.id === signalId) {
@@ -1460,6 +1483,7 @@ app.post('/api/user/close-trade', async (req, res) => {
   });
 
   await saveUsersDb(users, user.id);
+  invalidateMt5SignalsCache(user.id);
 
   return res.json({ success: true, closedSignalId: signalId, deletedSignalIds: user.deletedSignalIds });
 });
@@ -1526,6 +1550,12 @@ app.post('/api/user/close-all-trades', async (req, res) => {
     }
   }
 
+  // Broadcast every closed signal to the bridges so MT5 / NinjaTrader close the matching
+  // positions and delete the pending orders (the EAs act only on cancelled_ids).
+  for (const id of targetIds) {
+    queueBridgeClose(user, String(id));
+  }
+
   serverActiveSignals = serverActiveSignals.map((s) => {
     if (targetIds.includes(String(s.id))) {
       return {
@@ -1541,6 +1571,7 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   });
 
   await saveUsersDb(users, user.id);
+  invalidateMt5SignalsCache(user.id);
 
   return res.json({ success: true, closedCount: targetIds.length, deletedSignalIds: user.deletedSignalIds });
 });
@@ -8052,8 +8083,12 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
   const userDeletedIds = (matchedUser.deletedSignalIds || []).slice(-100).map((id) => String(id));
   const userSignals = Array.isArray(matchedUser.signals) ? matchedUser.signals : [];
   const cancelledSignals = userSignals.filter((s: any) => s && (s.status === 'CANCELLED' || s.status === 'CANCELED' || s.outcomeStatus === 'CANCELLED'));
+  // Manually closed trades stay in user.signals so the dashboard can show them, so they are
+  // broadcast to the EA through this separate list instead of the CANCELLED status.
+  const bridgedClosedIds = (matchedUser.bridgedClosedSignalIds || []).map((id) => String(id));
   const allCancelled = Array.from(new Set([
     ...cancelledSignals.map((s: any) => String(s.id)).filter(Boolean),
+    ...bridgedClosedIds,
     ...userDeletedIds,
   ])).filter((id) => id && id !== 'CLOSE_ALL' && id !== 'ALL' && id.length >= 8);
   const cancelledIds = allCancelled.slice(-100);
@@ -9536,6 +9571,7 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
     placed_ids: Array.from(processedIds),
     cancelled_ids: Array.from(new Set([
       ...Array.from(deletedIds),
+      ...(matchedUser.bridgedClosedSignalIds || []).map((id) => String(id)),
       ...rawSignals.filter((s: any) => s.status === 'CANCELLED' || s.outcomeStatus === 'CANCELLED').map((s: any) => String(s.id)),
     ])).filter((id) => id && id !== 'CLOSE_ALL' && id !== 'ALL' && id.length >= 8).slice(-100),
     riskRules: {
