@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Header, ActiveTab } from './components/Header';
 import { MarketOverviewCards } from './components/MarketOverviewCards';
-import { CustomSignalRulesSection } from './components/CustomSignalRulesSection';
 import { TradingSignalsSection } from './components/TradingSignalsSection';
 import { MacroNewsSection } from './components/MacroNewsSection';
 import { RiskRulesConfigurationSection } from './components/RiskRulesConfigurationSection';
@@ -20,7 +19,7 @@ import { AutomatedTradeSchedulerSection } from './components/AutomatedTradeSched
 import { UsdHighImpactWarningModal, EconomicNewsEvent } from './components/UsdHighImpactWarningModal';
 import { DailyMacroBriefingModal } from './components/DailyMacroBriefingModal';
 import { SessionProfitabilityBentoModule } from './components/SessionProfitabilityBentoModule';
-import { MarketQuote, TradingSignal, InstrumentId, TimeFrame, UserApiKeys, CustomSignalRule, UserProfile, TradeJournalEntry, DailyMacroBriefing } from './types';
+import { MarketQuote, TradingSignal, InstrumentId, TimeFrame, UserApiKeys, UserProfile, TradeJournalEntry, DailyMacroBriefing } from './types';
 import { evaluateSignalOutcome, filter30DaySignals, isFinalSignalOutcome, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
 import { getMarketScheduleStatus, isSignalExpiredByMarketClose } from './utils/marketSchedule';
 import { INITIAL_SAMPLE_TRADES, isDemoOrSampleTrade, getLocalDateKey, formatTimeFromDate } from './utils/tradeJournalUtils';
@@ -2409,71 +2408,6 @@ export default function App() {
     await checkUsdHighImpactNewsBeforeGeneration(instrumentId, executeSignalFetch);
   };
 
-  // Handle generating custom rule signal via server Gemini 3.6 Flash & Real Live Data
-  const handleGenerateCustomSignal = async (rule: CustomSignalRule): Promise<TradingSignal | null> => {
-    // Check local timezone market status (Closed: Sat 00:00 - Mon 01:00 AM)
-    const marketSchedule = getMarketScheduleStatus();
-    if (marketSchedule.isClosed) {
-      setIsMarketClosedModalOpen(true);
-      return null;
-    }
-
-    const isAdmin = user?.role === 'admin' || user?.username?.toLowerCase() === 'admin';
-    if (!isAdmin && (!apiKeys.geminiApiKey || !apiKeys.geminiApiKey.trim())) {
-      setIsKeysModalOpen(true);
-      alert(
-        lang === 'ro'
-          ? 'Atenție! Pentru a genera semnale din reguli personalizate este necesar să introduceți cheia API Gemini în meniul Chei API.'
-          : 'Notice! To generate custom rule signals, please enter your personal Gemini API key in the API Keys menu.'
-      );
-      return null;
-    }
-
-    const executeCustomFetch = async () => {
-      setIsGeneratingSignal(true);
-      try {
-        const res = await fetch('/api/generate-custom-rule-signal', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-            ...(apiKeys.geminiApiKey ? { 'x-gemini-api-key': apiKeys.geminiApiKey } : {}),
-          },
-          body: JSON.stringify({
-            rule,
-            lang,
-            geminiApiKey: apiKeys.geminiApiKey,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data.signal) {
-            setSignals((prev) => [data.signal, ...prev]);
-            return data.signal;
-          }
-        } else {
-          const errData = await res.json().catch(() => ({}));
-          if (errData.error === 'MISSING_GEMINI_API_KEY' && !isAdmin) {
-            setIsKeysModalOpen(true);
-          }
-        }
-        return null;
-      } catch (err) {
-        console.error('Failed to generate custom rule signal:', err);
-        return null;
-      } finally {
-        setIsGeneratingSignal(false);
-      }
-    };
-
-    const allowed = await checkUsdHighImpactNewsBeforeGeneration(rule.instrumentId, executeCustomFetch);
-    if (!allowed) {
-      return null;
-    }
-    return null;
-  };
-
   return (
     <div className="min-h-screen bg-[#060913] text-slate-100 font-sans selection:bg-indigo-500 selection:text-white relative terminal-grid-ambient overflow-x-hidden">
       {/* Liquid Glass Ambient Refraction Glows */}
@@ -2635,19 +2569,6 @@ export default function App() {
                     } catch (_) {}
                   }}
                   onNavigateToSignals={() => setActiveTab('signals')}
-                />
-              </div>
-            )}
-
-            {activeTab === 'rules' && (
-              <div>
-                <CustomSignalRulesSection
-                  quotes={quotes}
-                  selectedInstrument={selectedInstrument}
-                  onSelectInstrument={setSelectedInstrument}
-                  onGenerateCustomSignal={handleGenerateCustomSignal}
-                  isGenerating={isGeneratingSignal}
-                  lang={lang}
                 />
               </div>
             )}

@@ -10,7 +10,6 @@ import {
   X,
   BarChart2,
   Sparkles,
-  Sliders,
   Newspaper,
   LayoutGrid,
   User,
@@ -30,7 +29,7 @@ import { MarketQuote, InstrumentId, UserProfile, SubscriptionTier } from '../typ
 import { getMarketScheduleStatus } from '../utils/marketSchedule';
 import { isTabLocked, canAccessEaExecution, TIER_CONFIGS } from '../utils/subscriptionTiers';
 
-export type ActiveTab = 'overview' | 'signals' | 'scheduler' | 'journal' | 'rules' | 'risk' | 'macro';
+export type ActiveTab = 'overview' | 'signals' | 'scheduler' | 'journal' | 'risk' | 'macro';
 
 const TICKER_IDS: InstrumentId[] = ['NASDAQ', 'SPX500', 'DOW_JONES', 'GOLD', 'NQ_F', 'ES_F', 'YM_F', 'GC_F', 'EURUSD', 'GBPUSD', 'USDJPY'];
 const LSE_IDS: InstrumentId[] = ['GOLD', 'NQ_F', 'ES_F', 'YM_F', 'GC_F', 'EURUSD', 'GBPUSD', 'USDJPY'];
@@ -203,14 +202,6 @@ export const Header: React.FC<HeaderProps> = ({
       shortLabelRo: 'Jurnal',
       shortLabelEn: 'Journal',
       icon: <CalendarDays className="w-4 h-4 text-emerald-400" />,
-    },
-    {
-      id: 'rules',
-      labelRo: 'Reguli Personalizate',
-      labelEn: 'Custom Rules',
-      shortLabelRo: 'Reguli Custom',
-      shortLabelEn: 'Custom Rules',
-      icon: <Sliders className="w-4 h-4 text-indigo-400" />,
     },
     {
       id: 'risk',

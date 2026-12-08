@@ -27,7 +27,6 @@ const INSTRUMENT_OPTIONS: { id: InstrumentId; name: string; symbol: string }[] =
 ];
 
 const SETUP_SUGGESTIONS = [
-  'ICT Silver Bullet',
   'Fair Value Gap (FVG)',
   'Order Block Sweep',
   'Break of Structure (BOS)',
@@ -59,7 +58,7 @@ export const AddTradeModal: React.FC<AddTradeModalProps> = ({
   const [rrAchieved, setRrAchieved] = useState<string>('2.0');
   const [pnl, setPnl] = useState<string>('200');
   const [lotSize, setLotSize] = useState<string>('1.0');
-  const [setup, setSetup] = useState<string>('ICT Silver Bullet');
+  const [setup, setSetup] = useState<string>('Fair Value Gap (FVG)');
   const [notes, setNotes] = useState<string>('');
   const [timeframe, setTimeframe] = useState<string>('15m');
   const [isCustomSymbol, setIsCustomSymbol] = useState(false);
@@ -554,7 +553,7 @@ export const AddTradeModal: React.FC<AddTradeModalProps> = ({
                 list="setupSuggestions"
                 value={setup}
                 onChange={(e) => setSetup(e.target.value)}
-                placeholder="ex. ICT Silver Bullet, FVG, Order Block..."
+                placeholder="ex. FVG, Order Block, Trend Pullback..."
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white outline-hidden"
               />
               <datalist id="setupSuggestions">

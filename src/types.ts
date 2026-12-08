@@ -69,20 +69,6 @@ export interface MarketQuote {
   atr?: number;
 }
 
-export interface CustomSignalRule {
-  id?: string;
-  instrumentId: InstrumentId;
-  timeframe: TimeFrame;
-  rsiCondition?: 'OVERSOLD_30' | 'OVERBOUGHT_70' | 'CROSS_ABOVE_50' | 'CROSS_BELOW_50' | 'CUSTOM' | 'NONE';
-  rsiCustomValue?: number;
-  maCondition?: 'PRICE_ABOVE_EMA20' | 'PRICE_BELOW_EMA20' | 'PRICE_ABOVE_SMA50' | 'PRICE_ABOVE_SMA200' | 'GOLDEN_CROSS' | 'DEATH_CROSS' | 'NONE';
-  macdCondition?: 'HISTOGRAM_POSITIVE' | 'HISTOGRAM_NEGATIVE' | 'BULLISH_CROSS' | 'BEARISH_CROSS' | 'NONE';
-  priceLevelCondition?: 'BREAKOUT_RESISTANCE' | 'PULLBACK_SUPPORT' | 'CUSTOM_TARGET' | 'NONE';
-  customPriceLevel?: number;
-  riskRewardTarget?: string;
-  notes?: string;
-}
-
 export interface TradingSignal {
   id: string;
   userId?: string;
@@ -344,7 +330,7 @@ export interface TradeJournalEntry {
   lotSize?: number;
   status: 'WIN' | 'LOSS' | 'BREAKEVEN' | 'RUNNING';
   outcomeLabel?: string; // "TP1 Hit", "TP2 Hit", "SL Hit", "Manual Exit", "BE Hit"
-  setup?: string; // "ICT Silver Bullet", "Fair Value Gap (FVG)", "Order Block", "Trend Following", "Scalp"
+  setup?: string; // "Fair Value Gap (FVG)", "Order Block", "Trend Following", "Scalp"
   notes?: string;
   timeframe?: string;
   linkedSignalId?: string;
