@@ -29,7 +29,7 @@ using NinjaTrader.NinjaScript.Indicators;
 #endregion
 
 // =========================================================================================
-//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.44 (Prop Firm & Futures Edition)
+//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.45 (Prop Firm & Futures Edition)
 //  Self-Contained C# NinjaScript Strategy with Live Risk Guard & Cloud Synchronization
 //  Compatible with: NinjaTrader 8, Apex Trader Funding, Topstep, MyFundedFutures, Bulenox
 // =========================================================================================
@@ -275,37 +275,74 @@ namespace NinjaTrader.NinjaScript.Strategies
         // reported to MarketAI so the stopTradingOnLoss rule uses the platform's own figure.
         // Trading-session day from the chart's session template, so an overnight futures
         // session is one day (like MT5's broker-day bar) instead of two calendar days.
-        private DateTime GetTradingDayKey(DateTime localTime)
+        private bool TryGetTradingDayKey(DateTime localTime, out DateTime dayKey)
         {
+            dayKey = localTime.Date;
             try
             {
                 if (sessionIterator != null)
-                    return sessionIterator.GetTradingDay(localTime).Date;
+                {
+                    dayKey = sessionIterator.GetTradingDay(localTime).Date;
+                    return true;
+                }
             }
             catch { }
-            return localTime.Date;
+            return false;
         }
 
         private double GetTodayProfit()
         {
-            double total = 0;
-            DateTime today = GetTradingDayKey(DateTime.Now);
             DateTime earliestSessionTrade = DateTime.Now.AddDays(-2);
+            var recentTrades = new List<Trade>();
 
             try
             {
                 var trades = SystemPerformance.AllTrades;
                 for (int i = trades.Count - 1; i >= 0; i--)
                 {
-                    var trade = trades[i];
                     // AllTrades is chronological: nothing older can belong to the current session
-                    if (trade.Exit.Time < earliestSessionTrade)
+                    if (trades[i].Exit.Time < earliestSessionTrade)
                         break;
-                    if (GetTradingDayKey(trade.Exit.Time) == today)
-                        total += trade.ProfitCurrency - (trade.Commission > 0 ? trade.Commission : 0);
+                    recentTrades.Add(trades[i]);
                 }
             }
             catch { }
+
+            // One day boundary for the whole figure: session days only if every timestamp
+            // resolves, otherwise the calendar date for all of them.
+            DateTime todayKey;
+            bool useSessionDays = TryGetTradingDayKey(DateTime.Now, out todayKey);
+            var exitDays = new List<DateTime>();
+
+            if (useSessionDays)
+            {
+                foreach (var trade in recentTrades)
+                {
+                    DateTime exitDay;
+                    if (!TryGetTradingDayKey(trade.Exit.Time, out exitDay))
+                    {
+                        useSessionDays = false;
+                        exitDays.Clear();
+                        break;
+                    }
+                    exitDays.Add(exitDay);
+                }
+            }
+
+            if (!useSessionDays)
+            {
+                todayKey = DateTime.Now.Date;
+                exitDays.Clear();
+                foreach (var trade in recentTrades)
+                    exitDays.Add(trade.Exit.Time.Date);
+            }
+
+            double total = 0;
+            for (int i = 0; i < recentTrades.Count; i++)
+            {
+                if (exitDays[i] == todayKey)
+                    total += recentTrades[i].ProfitCurrency - (recentTrades[i].Commission > 0 ? recentTrades[i].Commission : 0);
+            }
 
             // Strategy-scoped floating P&L (set in OnBarUpdate), never the account-wide figure.
             total += strategyUnrealizedPnl;
