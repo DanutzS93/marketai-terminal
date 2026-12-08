@@ -1,4 +1,4 @@
-export const MT5_EA_VERSION = '4.91';
+export const MT5_EA_VERSION = '4.92';
 
 export function getMql5EaCode(
   mt5Endpoint: string,
@@ -751,11 +751,11 @@ bool CheckRiskAllowed(string sym, string &reason)
    int todayTradesCount = 0;
    GetTodayStats(todayProfit, todayTradesCount);
    
-   // 0. Stop Trading On Loss (user kill switch synced from web)
-   if(liveStopTradingOnLoss)
+   // 0. Stop Trading On Loss: blocks new trades only while today's P&L is negative
+   if(liveStopTradingOnLoss && todayProfit < 0)
    {
-      reason = "STOP TRADING ON LOSS ACTIVE: no new trades allowed from MarketAI risk rules";
-      lastGuardStatus = "STOPPED BY STOP-TRADING-ON-LOSS";
+      reason = "STOP TRADING ON LOSS: today's P&L is $" + DoubleToString(todayProfit, 2) + " (no new trades until the day turns positive)";
+      lastGuardStatus = "STOPPED - DAY IN LOSS";
       return false;
    }
    
@@ -900,7 +900,7 @@ void UpdateChartHUD()
                 " Risk Per Trade    : " + DoubleToString(liveRiskPercent, 1) + "% (" + (InpUseDynamicLot ? "Dynamic Lot Size" : "Fixed Lot") + ")\\n" +
                 " Auto Break-Even   : " + (liveAutoBreakEven ? "ACTIV (Inchide 100% din pozitie la TP1)" : "DEZACTIVAT") + "\\n" +
                 " Smart Trailing    : " + (liveTrailingStop ? "ACTIVE" : "DISABLED") + "\\n" +
-                " Stop On Loss      : " + (liveStopTradingOnLoss ? "ACTIVE (no new trades)" : "DISABLED") + "\\n" +
+                " Stop On Loss      : " + (liveStopTradingOnLoss ? "ACTIVE (blocks new trades while day is negative)" : "DISABLED") + "\\n" +
                 "-------------------------------------------------------\\n" +
                 " Guard Status      : [" + lastGuardStatus + "]\\n" +
                 " Web Sync Status   : " + (InpSyncRiskRulesFromWeb ? "LIVE REAL-TIME SYNC" : "OFFLINE / LOCAL INPUTS") + "\\n" +

@@ -79,6 +79,50 @@ function checkAndAutoCancelUnactivatedSignals(user: StoredUser): boolean {
   return hasUpdates;
 }
 
+/**
+ * Romania-local date key (YYYY-MM-DD) for daily P&L bucketing.
+ */
+function getRomaniaDateKey(dateInput?: Date | string | number): string {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Bucharest',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+/**
+ * Sum of today's realized P&L (Romania time) across the user's closed signals.
+ * Used by the stopTradingOnLoss rule: trading stops only while the day is negative.
+ */
+function getUserTodayRealizedPnl(user: StoredUser): number {
+  if (!user || !Array.isArray(user.signals)) return 0;
+  const todayKey = getRomaniaDateKey();
+  let total = 0;
+  for (const s of user.signals) {
+    if (!s) continue;
+    const rawPnl = s.pnl !== undefined && s.pnl !== null && !isNaN(Number(s.pnl))
+      ? Number(s.pnl)
+      : (s.realizedProfit !== undefined && s.realizedProfit !== null && !isNaN(Number(s.realizedProfit))
+        ? Number(s.realizedProfit)
+        : undefined);
+    if (rawPnl === undefined) continue;
+    const closedAt = s.closedAt || s.updatedAt;
+    if (!closedAt) continue;
+    if (getRomaniaDateKey(closedAt) !== todayKey) continue;
+    total += rawPnl;
+  }
+  // Floating P&L of still-open positions, as reported by the EA, matches the EA's own daily figure
+  for (const s of user.signals) {
+    if (!s || s.closedAt) continue;
+    if (typeof s.liveProfit !== 'number' || isNaN(s.liveProfit)) continue;
+    total += s.liveProfit;
+  }
+  return Math.round(total * 100) / 100;
+}
+
 // In-memory cache for MT5 signal polls (TTL 2.5s) to eliminate duplicate compute across multiple charts
 interface CachedMt5Response {
   payload: any;
@@ -8220,8 +8264,11 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     filtered = filtered.filter((s) => symbolsMatch(s.instrumentId, s.symbol, symbolParam));
   }
 
-  // stopTradingOnLoss: nu livram semnale noi catre EA (trading oprit de utilizator)
-  if (matchedUser?.riskSettings?.stopTradingOnLoss === true) {
+  // stopTradingOnLoss: oprim livrarea de semnale noi doar cat timp ziua este pe minus
+  const stopOnLossEnabled = matchedUser?.riskSettings?.stopTradingOnLoss === true;
+  const todayRealizedPnl = stopOnLossEnabled ? getUserTodayRealizedPnl(matchedUser) : 0;
+  const haltedByStopOnLoss = stopOnLossEnabled && todayRealizedPnl < 0;
+  if (haltedByStopOnLoss) {
     filtered = [];
   }
 
@@ -8312,6 +8359,8 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     trailingStopCustomOverrides: userRisk.trailingStopCustomOverrides || {},
     leverage: typeof userRisk.leverage === 'number' ? userRisk.leverage : (matchedUser.leverage || 100),
     stopTradingOnLoss: userRisk.stopTradingOnLoss === true,
+    todayRealizedPnl: todayRealizedPnl,
+    tradingHaltedByStopOnLoss: haltedByStopOnLoss,
   };
 
   // Throttle stdout logging to at most once per 30s unless new active signals exist
@@ -9678,8 +9727,10 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
     return (s.status === 'ACTIVE' || !s.status) && (s.outcomeStatus === 'PENDING' || !s.outcomeStatus);
   });
 
-  const stopTradingOnLoss = matchedUser?.riskSettings?.stopTradingOnLoss === true;
-  const filtered = stopTradingOnLoss ? [] : activeSignals.filter((s: any) => {
+  const stopOnLossEnabled = matchedUser?.riskSettings?.stopTradingOnLoss === true;
+  const todayRealizedPnl = stopOnLossEnabled ? getUserTodayRealizedPnl(matchedUser) : 0;
+  const haltedByStopOnLoss = stopOnLossEnabled && todayRealizedPnl < 0;
+  const filtered = haltedByStopOnLoss ? [] : activeSignals.filter((s: any) => {
     if (instrumentParam === 'ALL' || !instrumentParam) return true;
     return symbolsMatch(s.instrumentId, s.symbol, instrumentParam);
   });
@@ -9757,7 +9808,11 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
       ...Array.from(deletedIds),
       ...rawSignals.filter((s: any) => s.status === 'CANCELLED' || s.outcomeStatus === 'CANCELLED').map((s: any) => String(s.id)),
     ])).filter((id) => id && id !== 'CLOSE_ALL' && id !== 'ALL' && id.length >= 8).slice(-100),
-    riskRules: matchedUser.riskSettings || {},
+    riskRules: {
+      ...(matchedUser.riskSettings || {}),
+      todayRealizedPnl,
+      tradingHaltedByStopOnLoss: haltedByStopOnLoss,
+    },
   });
 });
 
