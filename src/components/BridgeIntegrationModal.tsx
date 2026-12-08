@@ -180,6 +180,17 @@ export const BridgeIntegrationModal: React.FC<BridgeIntegrationModalProps> = ({
     document.body.removeChild(element);
   };
 
+  const handleDownloadNinjaScript = () => {
+    const filename = `MarketAI_NinjaTrader_Bridge_Cont${activeSlot}.cs`;
+    const element = document.createElement('a');
+    const file = new Blob([ninjaScriptCode], { type: 'text/plain;charset=utf-8' });
+    element.href = URL.createObjectURL(file);
+    element.download = filename;
+    document.body.appendChild(element);
+    element.click();
+    document.body.removeChild(element);
+  };
+
   const handleUpdateCurrentAccount = (updates: Partial<BridgeAccount>) => {
     setAccounts((prev) =>
       prev.map((acc) => (acc.slot === activeSlot ? { ...acc, ...updates } : acc))
@@ -612,6 +623,14 @@ export const BridgeIntegrationModal: React.FC<BridgeIntegrationModalProps> = ({
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadNinjaScript}
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs shadow-lg shadow-orange-900/30 border border-orange-400/40 transition cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{lang === 'ro' ? `Descarcă strategie (Cont ${activeSlot})` : `Download Strategy (Slot ${activeSlot})`}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleCopy(ninjaScriptCode, 'nt-code')}
