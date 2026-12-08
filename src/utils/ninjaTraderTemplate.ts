@@ -29,7 +29,7 @@ using NinjaTrader.NinjaScript.Indicators;
 #endregion
 
 // =========================================================================================
-//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.41 (Prop Firm & Futures Edition)
+//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.42 (Prop Firm & Futures Edition)
 //  Self-Contained C# NinjaScript Strategy with Live Risk Guard & Cloud Synchronization
 //  Compatible with: NinjaTrader 8, Apex Trader Funding, Topstep, MyFundedFutures, Bulenox
 // =========================================================================================
@@ -48,6 +48,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double lastAccountBalance = 0;
         private double lastAccountEquity = 0;
         private string activeSignalId = "";
+        private double strategyUnrealizedPnl = 0;
         #endregion
 
         #region Properties & Inputs
@@ -149,6 +150,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (State == State.Configure)
             {
+                // Recalculate on every price change so the reported daily P&L stays current between bars
+                Calculate = Calculate.OnPriceChange;
+
                 // HttpClient with custom headers
                 httpClient = new HttpClient();
                 httpClient.Timeout = TimeSpan.FromSeconds(5);
@@ -194,6 +198,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (BarsInProgress != 0 || CurrentBar < BarsRequiredToTrade)
                 return;
+
+            // Strategy-only unrealized P&L, same scope as the realized P&L reported to MarketAI,
+            // so a position opened manually on the account cannot affect the daily figure.
+            strategyUnrealizedPnl = Position.MarketPosition != MarketPosition.Flat
+                ? Position.GetProfitLoss(Close[0], PerformanceUnit.Currency)
+                : 0;
 
             // Trailing Stop Logic during live position
             if (Position.MarketPosition != MarketPosition.Flat && EnableTrailingStop)
@@ -277,12 +287,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             catch { }
 
-            try
-            {
-                if (Account != null)
-                    total += Account.Get(AccountItem.UnrealizedProfitLoss, Currency.UsDollar);
-            }
-            catch { }
+            // Strategy-scoped floating P&L (set in OnBarUpdate), never the account-wide figure.
+            total += strategyUnrealizedPnl;
 
             return total;
         }
