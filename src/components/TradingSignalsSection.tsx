@@ -264,7 +264,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
       )}
 
       {/* Title & Generator Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 sm:pb-6 border-b border-white/10">
+      <div className="flex flex-col 2xl:flex-row 2xl:items-start justify-between gap-4 pb-4 sm:pb-6 border-b border-white/10">
         <div>
           <div className="flex flex-wrap items-center gap-2 mb-1">
             <div className="p-2 rounded-xl liquid-indigo text-indigo-300 border border-indigo-400/40 shadow-[0_0_15px_rgba(99,102,241,0.3)]">
@@ -290,13 +290,13 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
         </div>
 
         {/* Action controls */}
-        <div className="flex flex-col gap-2 w-full lg:w-auto">
+        <div className="flex flex-col gap-2 w-full 2xl:w-auto min-w-0">
           {/* Generate AI Signal Controls Bar */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-slate-950/70 p-2 rounded-xl border border-white/10 w-full backdrop-blur-xl shadow-inner">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 bg-slate-950/70 p-2 rounded-xl border border-white/10 w-full backdrop-blur-xl shadow-inner">
             <select
               value={selectedInstrument}
               onChange={(e) => onSelectInstrument(e.target.value as InstrumentId)}
-              className="bg-slate-900 text-white text-xs px-3 py-2 rounded-lg border border-white/15 focus:outline-none focus:border-indigo-400 font-semibold cursor-pointer"
+              className="bg-slate-900 text-white text-xs px-3 py-2 rounded-lg border border-white/15 focus:outline-none focus:border-indigo-400 font-semibold cursor-pointer w-full sm:w-auto sm:flex-none min-w-0"
             >
               <optgroup label="--- INDICI & SPOT CFD ---" className="bg-slate-900 text-slate-300">
                 <option value="NASDAQ">NASDAQ CFD (NAS100)</option>
@@ -320,7 +320,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
             <select
               value={selectedTimeframe}
               onChange={(e) => setSelectedTimeframe(e.target.value as TimeFrame)}
-              className="bg-slate-900 text-white text-xs px-3 py-2 rounded-lg border border-white/15 focus:outline-none focus:border-indigo-400 font-semibold cursor-pointer font-mono"
+              className="bg-slate-900 text-white text-xs px-3 py-2 rounded-lg border border-white/15 focus:outline-none focus:border-indigo-400 font-semibold cursor-pointer font-mono w-full sm:w-auto sm:flex-none min-w-0"
             >
               <option value="5m">TF 5m (Scalp Rapid ATR)</option>
               <option value="15m">TF 15m (Scalp Standard)</option>
@@ -332,7 +332,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
             <select
               value={selectedStrategy}
               onChange={(e) => setSelectedStrategy(e.target.value)}
-              className="bg-slate-900 text-white text-xs px-3 py-2 rounded-lg border border-white/15 focus:outline-none focus:border-indigo-400 font-semibold cursor-pointer max-w-[215px] truncate"
+              className="bg-slate-900 text-white text-xs px-3 py-2 rounded-lg border border-white/15 focus:outline-none focus:border-indigo-400 font-semibold cursor-pointer max-w-[215px] truncate w-full sm:w-auto sm:flex-none min-w-0"
               title={lang === 'ro' ? 'Tip Ordin & Strategie Execuție' : 'Order Type & Execution Strategy'}
             >
               <option value="Auto Smart Structure (Limit, Stop sau Market)">
@@ -355,7 +355,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
             <button
               onClick={() => onGenerateSignal(selectedInstrument, selectedTimeframe, selectedStrategy, isAllAccountsSelected ? ['all'] : selectedTargetAccountIds)}
               disabled={isGenerating}
-              className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs shadow-[0_0_20px_rgba(99,102,241,0.4)] transition disabled:opacity-50 cursor-pointer border border-indigo-400/40 shrink-0"
+              className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs shadow-[0_0_20px_rgba(99,102,241,0.4)] transition disabled:opacity-50 cursor-pointer border border-indigo-400/40 w-full sm:w-auto sm:flex-none shrink-0"
             >
               <Zap className={`w-4 h-4 ${isGenerating ? 'animate-bounce text-amber-300' : 'text-amber-300'}`} />
               <span>
@@ -449,7 +449,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
           {/* Win Rate */}
           <div className="liquid-indigo p-3.5 rounded-xl border border-indigo-500/40 shadow-lg flex flex-col justify-between backdrop-blur-md">
             <span className="text-[10px] text-indigo-300 uppercase font-bold tracking-wider block font-mono">
@@ -597,7 +597,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
 
           {/* Header Row */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-white/10 relative z-10">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span
                   className={`text-xs px-3 py-1.5 rounded-lg uppercase tracking-wider font-bold shadow-sm ${getSignalBadgeStyle(
@@ -618,7 +618,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
               </div>
 
               <div>
-                <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <h3 className="text-lg font-bold text-white flex flex-wrap items-center gap-2">
                   <span>{featuredSignal.instrumentName}</span>
                   <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-white/10 text-slate-200 border border-white/15">
                     {featuredSignal.symbol}
