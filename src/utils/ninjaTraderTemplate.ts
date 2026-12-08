@@ -29,7 +29,7 @@ using NinjaTrader.NinjaScript.Indicators;
 #endregion
 
 // =========================================================================================
-//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.40 (Prop Firm & Futures Edition)
+//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.41 (Prop Firm & Futures Edition)
 //  Self-Contained C# NinjaScript Strategy with Live Risk Guard & Cloud Synchronization
 //  Compatible with: NinjaTrader 8, Apex Trader Funding, Topstep, MyFundedFutures, Bulenox
 // =========================================================================================
@@ -258,6 +258,35 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         #region Background Polling & Execution
+        // Today's P&L (realized on trades closed today + unrealized on open positions),
+        // reported to MarketAI so the stopTradingOnLoss rule uses the platform's own figure.
+        private double GetTodayProfit()
+        {
+            double total = 0;
+            DateTime today = DateTime.Now.Date;
+
+            try
+            {
+                var trades = SystemPerformance.AllTrades;
+                for (int i = trades.Count - 1; i >= 0; i--)
+                {
+                    var trade = trades[i];
+                    if (trade.Exit.Time.Date == today)
+                        total += trade.ProfitCurrency - (trade.Commission > 0 ? trade.Commission : 0);
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (Account != null)
+                    total += Account.Get(AccountItem.UnrealizedProfitLoss, Currency.UsDollar);
+            }
+            catch { }
+
+            return total;
+        }
+
         private void OnPollTimerCallback(object state)
         {
             lock (lockObj)
@@ -269,7 +298,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             try
             {
                 string instrumentName = Instrument.MasterInstrument.Name.ToUpper();
-                string url = string.Format("{0}?apiKey={1}&instrument={2}", SignalsUrl, Uri.EscapeDataString(MarketAiApiKey), Uri.EscapeDataString(instrumentName));
+                double todayProfit = GetTodayProfit();
+                string url = string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "{0}?apiKey={1}&instrument={2}&todayProfit={3}",
+                    SignalsUrl,
+                    Uri.EscapeDataString(MarketAiApiKey),
+                    Uri.EscapeDataString(instrumentName),
+                    todayProfit.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
 
                 var request = new HttpRequestMessage(HttpMethod.Get, url);
                 if (!string.IsNullOrEmpty(MarketAiApiKey))

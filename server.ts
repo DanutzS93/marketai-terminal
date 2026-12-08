@@ -130,8 +130,8 @@ interface CachedMt5Response {
 }
 const mt5SignalsCache = new Map<string, CachedMt5Response>();
 
-// Latest broker-time daily P&L reported by each MT5 EA (realized + floating).
-// Used as the authoritative figure for stopTradingOnLoss so server and EA agree at midnight.
+// Latest platform-time daily P&L reported by each MT5 EA / NT8 strategy (realized + floating).
+// Used as the authoritative figure for stopTradingOnLoss so server and bridge agree at midnight.
 const mt5ReportedDailyPnl = new Map<string, { value: number; at: number }>();
 const MT5_REPORTED_PNL_FRESH_MS = 10 * 60 * 1000;
 
@@ -9746,8 +9746,21 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
     return (s.status === 'ACTIVE' || !s.status) && (s.outcomeStatus === 'PENDING' || !s.outcomeStatus);
   });
 
+  // Cifra de P&L zilnic raportata de strategia NT8 (timp platforma, realizat + nerealizat)
+  const dailyPnlKey = `${matchedUser.id}:${matchedAccountId || 'acc_1'}`;
+  const numNtTodayProfit = parseFloat(String(req.query?.todayProfit ?? ''));
+  if (!isNaN(numNtTodayProfit)) {
+    mt5ReportedDailyPnl.set(dailyPnlKey, { value: Math.round(numNtTodayProfit * 100) / 100, at: Date.now() });
+    pruneMapIfLarge(mt5ReportedDailyPnl);
+  }
+  const reportedDailyPnl = mt5ReportedDailyPnl.get(dailyPnlKey);
+  const hasFreshReportedPnl = !!reportedDailyPnl && Date.now() - reportedDailyPnl.at <= MT5_REPORTED_PNL_FRESH_MS;
+
   const stopOnLossEnabled = matchedUser?.riskSettings?.stopTradingOnLoss === true;
-  const todayRealizedPnl = stopOnLossEnabled ? getUserTodayRealizedPnl(matchedUser) : 0;
+  const todayRealizedPnl = stopOnLossEnabled
+    ? (hasFreshReportedPnl ? reportedDailyPnl!.value : getUserTodayRealizedPnl(matchedUser))
+    : 0;
+  const todayPnlSource = hasFreshReportedPnl ? 'EA' : 'SERVER';
   const haltedByStopOnLoss = stopOnLossEnabled && todayRealizedPnl < 0;
   const filtered = haltedByStopOnLoss ? [] : activeSignals.filter((s: any) => {
     if (instrumentParam === 'ALL' || !instrumentParam) return true;
@@ -9830,6 +9843,7 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
     riskRules: {
       ...(matchedUser.riskSettings || {}),
       todayRealizedPnl,
+      todayPnlSource,
       tradingHaltedByStopOnLoss: haltedByStopOnLoss,
     },
   });
