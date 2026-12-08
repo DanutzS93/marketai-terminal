@@ -1,4 +1,4 @@
-export const MT5_EA_VERSION = '4.92';
+export const MT5_EA_VERSION = '4.93';
 
 export function getMql5EaCode(
   mt5Endpoint: string,
@@ -2110,6 +2110,12 @@ void FetchAndExecuteSignals()
       }
    }
 
+   // Broker-time daily P&L (realized + floating) reported to the server so the
+   // stopTradingOnLoss rule uses the exact same figure as the EA guard.
+   double todayProfitForServer = 0.0;
+   int todayTradesForServer = 0;
+   GetTodayStats(todayProfitForServer, todayTradesForServer);
+
    string origin = ForceHttps("${currentOrigin}");
    string signalsUrl = origin + "/api/mt5/signals?symbol=" + safeSymbol +
                        "&bid=" + DoubleToString(curBid, symDigits) +
@@ -2117,6 +2123,7 @@ void FetchAndExecuteSignals()
                        "&price=" + DoubleToString(curPrice, symDigits) +
                        "&positionProfit=" + DoubleToString(symFloatingProfit, 2) +
                        "&hasPosition=" + (hasSymPosition ? "1" : "0") +
+                       "&todayProfit=" + DoubleToString(todayProfitForServer, 2) +
                        "&signalId=" + matchedSigId;
    
    // Direct JSON POST request with User-Agent and Connection: close
@@ -2136,6 +2143,7 @@ void FetchAndExecuteSignals()
                         ",\\\"time\\\":" + IntegerToString((long)TimeCurrent()) +
                         ",\\\"positionProfit\\\":" + DoubleToString(symFloatingProfit, 2) +
                         ",\\\"hasPosition\\\":" + (hasSymPosition ? "true" : "false") +
+                        ",\\\"todayProfit\\\":" + DoubleToString(todayProfitForServer, 2) +
                         ",\\\"signalId\\\":\\\"" + matchedSigId + "\\\"" +
                         "}";
    int copied = StringToCharArray(postPayload, data, 0, WHOLE_ARRAY, CP_UTF8);

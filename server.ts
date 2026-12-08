@@ -130,6 +130,11 @@ interface CachedMt5Response {
 }
 const mt5SignalsCache = new Map<string, CachedMt5Response>();
 
+// Latest broker-time daily P&L reported by each MT5 EA (realized + floating).
+// Used as the authoritative figure for stopTradingOnLoss so server and EA agree at midnight.
+const mt5ReportedDailyPnl = new Map<string, { value: number; at: number }>();
+const MT5_REPORTED_PNL_FRESH_MS = 10 * 60 * 1000;
+
 function invalidateMt5SignalsCache(userId?: string) {
   if (userId) {
     for (const key of mt5SignalsCache.keys()) {
@@ -8090,6 +8095,13 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
   const numPrevClose = typeof rawPrevClose === 'number' ? rawPrevClose : parseFloat(rawPrevClose);
 
   const rawPosProfit = b?.positionProfit ?? req.query?.positionProfit;
+  const rawTodayProfit = b?.todayProfit ?? req.query?.todayProfit;
+  const numTodayProfit = typeof rawTodayProfit === 'number' ? rawTodayProfit : parseFloat(rawTodayProfit);
+  const dailyPnlKey = `${matchedUser.id}:${matchedAccountId || 'acc_1'}`;
+  if (!isNaN(numTodayProfit)) {
+    mt5ReportedDailyPnl.set(dailyPnlKey, { value: Math.round(numTodayProfit * 100) / 100, at: Date.now() });
+    pruneMapIfLarge(mt5ReportedDailyPnl);
+  }
   const rawSigId = b?.signalId ?? req.query?.signalId;
   const rawHasPosition = b?.hasPosition ?? req.query?.hasPosition;
   const hasPos = rawHasPosition === true || rawHasPosition === 'true' || rawHasPosition === 1 || rawHasPosition === '1';
@@ -8264,9 +8276,15 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     filtered = filtered.filter((s) => symbolsMatch(s.instrumentId, s.symbol, symbolParam));
   }
 
-  // stopTradingOnLoss: oprim livrarea de semnale noi doar cat timp ziua este pe minus
+  // stopTradingOnLoss: oprim livrarea de semnale noi doar cat timp ziua este pe minus.
+  // Cifra de P&L vine de la EA (timp broker, realizat + plutitor) ca sa coincida cu guard-ul din EA.
   const stopOnLossEnabled = matchedUser?.riskSettings?.stopTradingOnLoss === true;
-  const todayRealizedPnl = stopOnLossEnabled ? getUserTodayRealizedPnl(matchedUser) : 0;
+  const reportedDailyPnl = mt5ReportedDailyPnl.get(`${matchedUser.id}:${matchedAccountId || 'acc_1'}`);
+  const hasFreshReportedPnl = !!reportedDailyPnl && nowMs - reportedDailyPnl.at <= MT5_REPORTED_PNL_FRESH_MS;
+  const todayRealizedPnl = stopOnLossEnabled
+    ? (hasFreshReportedPnl ? reportedDailyPnl!.value : getUserTodayRealizedPnl(matchedUser))
+    : 0;
+  const todayPnlSource = hasFreshReportedPnl ? 'EA' : 'SERVER';
   const haltedByStopOnLoss = stopOnLossEnabled && todayRealizedPnl < 0;
   if (haltedByStopOnLoss) {
     filtered = [];
@@ -8360,6 +8378,7 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     leverage: typeof userRisk.leverage === 'number' ? userRisk.leverage : (matchedUser.leverage || 100),
     stopTradingOnLoss: userRisk.stopTradingOnLoss === true,
     todayRealizedPnl: todayRealizedPnl,
+    todayPnlSource: todayPnlSource,
     tradingHaltedByStopOnLoss: haltedByStopOnLoss,
   };
 
