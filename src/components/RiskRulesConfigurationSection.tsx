@@ -306,6 +306,50 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
     }
   };
 
+  const handleToggleTrailingStop = async (checked: boolean) => {
+    setTrailingStop(checked);
+    if (user) {
+      if (!user.riskSettings) user.riskSettings = {};
+      user.riskSettings.trailingStop = checked;
+      user.riskSettings.isCustomized = true;
+    }
+    if (authToken) {
+      try {
+        await fetch('/api/user/sync-data', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            accountBalance,
+            leverage,
+            riskSettings: {
+              ...(user?.riskSettings || {}),
+              riskPerTrade,
+              maxDailyLoss,
+              dailyProfitTarget,
+              maxTradesPerDay,
+              maxTradesPerSymbol,
+              minSignalScore: minConfidence,
+              autoBreakEven,
+              stopTradingOnLoss,
+              trailingStop: checked,
+              trailingStopPoints,
+              trailingStopBaseAsset,
+              trailingStopPointsPerAsset: trailingStopConversions.pointsMap,
+              trailingStopCustomOverrides,
+              leverage,
+              isCustomized: true,
+            },
+          }),
+        });
+      } catch (err) {
+        console.error('Failed to sync trailingStop immediately:', err);
+      }
+    }
+  };
+
   const handleSaveSettings = async () => {
     setIsSaving(true);
     setSaveSuccess(false);
@@ -790,7 +834,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-bold text-white uppercase tracking-wider">
-                          {lang === 'ro' ? 'Trailing Stop Inteligent (Lock Profit TP1+)' : 'Smart Trailing Stop (TP1+ Lock)'}
+                          {lang === 'ro' ? 'Trailing Stop Inteligent (Protecție Profit)' : 'Smart Trailing Stop (Profit Lock)'}
                         </span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
                           trailingStop 
@@ -802,8 +846,8 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                       </div>
                       <span className="text-[11px] text-slate-400 block mt-0.5">
                         {lang === 'ro' 
-                          ? 'Introduci punctele manual pentru o paritate de referință, iar distanța se convertește automat pentru toate cele 10 parități.' 
-                          : 'Set manual points for a base instrument and the distance auto-converts proportionally for all 10 assets.'}
+                          ? 'Setezi manual distanța pe o paritate de referință, iar conversia se aplică pentru toate cele 10 active. EA mută SL după ce profitul depășește distanța setată, păstrând mereu acea distanță în urma prețului.' 
+                          : 'Set the distance manually on a reference instrument; the conversion applies to all 10 assets. The EA moves SL once profit passes the set distance, always keeping that distance behind price.'}
                       </span>
                     </div>
                   </div>
@@ -811,7 +855,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                     <input
                       type="checkbox"
                       checked={trailingStop}
-                      onChange={(e) => setTrailingStop(e.target.checked)}
+                      onChange={(e) => handleToggleTrailingStop(e.target.checked)}
                       className="sr-only peer"
                     />
                     <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>

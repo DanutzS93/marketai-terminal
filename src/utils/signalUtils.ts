@@ -1438,13 +1438,13 @@ export function getOutcomeBadgeDetails(
     case 'TP1_HIT':
       if (isBeHitAfterTp1) {
         return {
-          label: lang === 'ro' ? 'TP1 Atins, BE Atins (Trade Închis)' : 'TP1 Hit, BE Hit (Trade Closed)',
+          label: lang === 'ro' ? 'TP1 Atins (Trade Închis) 🎯' : 'TP1 Hit (Trade Closed) 🎯',
           badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 font-bold',
           icon: '🎯',
         };
       }
       return {
-        label: lang === 'ro' ? 'WIN TP1 (Securizat | SL la BE) 🎯' : 'WIN TP1 (Secured | SL at BE) 🎯',
+        label: lang === 'ro' ? 'WIN TP1 (Poziție Închisă 1.2R) 🎯' : 'WIN TP1 (Position Closed at 1.2R) 🎯',
         badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 font-bold',
         icon: '🎯',
       };

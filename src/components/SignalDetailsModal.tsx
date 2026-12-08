@@ -364,7 +364,7 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
                   <span className="text-emerald-200">TP3: ${formatSignalPrice(signal.targetPrice3, signal.instrumentId, signal.symbol)}</span>
                 </div>
                 <span className="text-[10px] text-emerald-400/90 font-medium block mt-0.5">
-                  {lang === 'ro' ? 'TP1 mută Stop Loss automat la BreakEven' : 'TP1 automatically triggers BreakEven SL'}
+                  {lang === 'ro' ? 'TP1 închide integral poziția (1.2R)' : 'TP1 closes the full position (1.2R)'}
                 </span>
               </div>
             </div>

@@ -823,16 +823,9 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                     </span>
                   );
                 } else if (status === 'TP1_HIT') {
-                  if (featuredSignal.isBeHitAfterTp1) {
-                    return (
-                      <span className="text-emerald-300 bg-emerald-950/60 px-3 py-1 rounded-lg border border-emerald-500/40 font-medium flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.2)]">
-                        🎯 <b>{lang === 'ro' ? 'TP1 Atins, BE Atins (Trade Închis)' : 'TP1 Hit, BE Hit (Trade Closed)'}</b>: {lang === 'ro' ? `Profit securizat la TP1 ($${featuredSignal.targetPrice1}), restul poziției închisă la Break-Even ($${entryStr}).` : `Profit locked at TP1 ($${featuredSignal.targetPrice1}), remaining closed at Break-Even ($${entryStr}).`}
-                      </span>
-                    );
-                  }
                   return (
-                    <span className="text-emerald-300 bg-emerald-950/50 px-3 py-1 rounded-lg border border-emerald-500/40 font-medium flex items-center gap-1.5">
-                      🎯 <b>{lang === 'ro' ? 'WIN TP1 Atins (SL la Break-Even)' : 'WIN TP1 Hit (SL at Break-Even)'}</b>: {lang === 'ro' ? `Tranzacție câștigătoare la TP1 ($${featuredSignal.targetPrice1}). Protejată la Break-Even.` : `Winning trade at TP1 ($${featuredSignal.targetPrice1}). Protected at BreakEven.`}
+                    <span className="text-emerald-300 bg-emerald-950/60 px-3 py-1 rounded-lg border border-emerald-500/40 font-medium flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.2)]">
+                      🎯 <b>{lang === 'ro' ? 'WIN TP1 Atins (Poziție Închisă 1.2R)' : 'WIN TP1 Hit (Position Closed at 1.2R)'}</b>: {lang === 'ro' ? `Poziția a fost închisă integral la TP1 ($${featuredSignal.targetPrice1}), profit 1.2R încasat.` : `The position was fully closed at TP1 ($${featuredSignal.targetPrice1}), 1.2R profit taken.`}
                     </span>
                   );
                 } else if (status === 'TP2_HIT') {
@@ -1588,6 +1581,8 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                           .replace(' (Trade Closed)', '')
                           .replace(' (Securizat | SL la BE)', '')
                           .replace(' (Secured | SL at BE)', '')
+                          .replace(' (Poziție Închisă 1.2R)', '')
+                          .replace(' (Position Closed at 1.2R)', '')
                           .replace(' (Securizat | Țintă TP3)', '')
                           .replace(' (Secured | Target TP3)', '')
                           .replace(' (+TP1)', '')

@@ -1,4 +1,4 @@
-export const MT5_EA_VERSION = '4.94';
+export const MT5_EA_VERSION = '4.95';
 
 export function getMql5EaCode(
   mt5Endpoint: string,
@@ -158,6 +158,7 @@ bool   liveAutoBreakEven      = false;
 bool   liveTrailingStop       = false;
 bool   liveStopTradingOnLoss  = false;
 int    liveTrailDistancePoints = InpTrailDistancePoints;
+double liveTrailDistancePrice  = 0.0;   // Distance in PRICE units, sent by the risk page settings
 int    liveMinConfidence      = 75;
 
 datetime lastSyncTime         = 0;
@@ -865,6 +866,11 @@ void UpdateRiskRulesFromJson(string json)
       string trailingStopPointsStr = ExtractJsonNestedValue(json, "riskRules", "trailingStopPoints");
       if(trailingStopPointsStr != "") liveTrailDistancePoints = (int)StringToInteger(trailingStopPointsStr);
    }
+
+   // Exact distance in price units for THIS symbol, resolved server-side from the risk page
+   // settings (per-instrument value / override). 0 = no value sent, fall back to points above.
+   string trailDistPriceStr = ExtractJsonNestedValue(json, "riskRules", "trailingStopDistancePrice");
+   if(trailDistPriceStr != "") liveTrailDistancePrice = StringToDouble(trailDistPriceStr);
    
    lastSyncTime = TimeCurrent();
 }
@@ -3058,21 +3064,25 @@ void ManageActivePositions()
             }
          }
          
-         // 3. SMART TRAILING STOP
-         if(liveTrailingStop && isInProfit)
+         // 3. SMART TRAILING STOP (profit lock before TP1, driven by the risk page settings)
+         // No distance from the risk page = trailing stays off (never guess a distance in points).
+         if(liveTrailingStop && liveTrailDistancePrice > 0.0)
          {
-            double profitPoints = (bid - openPrice) / point;
-            if(profitPoints >= InpTrailTriggerPoints)
+            double trailDist = liveTrailDistancePrice;
             {
-               double proposedSL = NormalizeDouble(bid - liveTrailDistancePoints * point, digits);
-               if(proposedSL > (bid - minDistance)) proposedSL = NormalizeDouble(bid - minDistance, digits);
-               if(tickSize > 0) proposedSL = NormalizeDouble(MathFloor(proposedSL / tickSize) * tickSize, digits);
-               
-               if(proposedSL > (currentSL + InpTrailStepPoints * point) && proposedSL > openPrice && proposedSL <= (bid - minDistance))
+               double trailStep = MathMax(trailDist * 0.25, minDistance);
+               if((bid - openPrice) >= MathMax(trailDist, minDistance))
                {
-                  if(trade.PositionModify(ticket, proposedSL, currentTP))
+                  double proposedSL = NormalizeDouble(bid - trailDist, digits);
+                  if(tickSize > 0) proposedSL = NormalizeDouble(MathFloor(proposedSL / tickSize) * tickSize, digits);
+
+                  bool canMove = (currentSL <= 0.0) || (proposedSL >= (currentSL + trailStep));
+                  if(canMove && proposedSL > openPrice && proposedSL <= (bid - minDistance))
                   {
-                     Print("MarketAI Smart Trailing: SL advanced to ", proposedSL, " (+", (proposedSL - openPrice) / point, " pts profit locked)");
+                     if(trade.PositionModify(ticket, proposedSL, currentTP))
+                     {
+                        Print("MarketAI Smart Trailing: SL advanced to ", proposedSL, " (+", DoubleToString((proposedSL - openPrice) / point, 1), " pts profit locked)");
+                     }
                   }
                }
             }
@@ -3153,21 +3163,25 @@ void ManageActivePositions()
          
          
          
-         // 3. SMART TRAILING STOP
-         if(liveTrailingStop && isInProfit)
+         // 3. SMART TRAILING STOP (profit lock before TP1, driven by the risk page settings)
+         // No distance from the risk page = trailing stays off (never guess a distance in points).
+         if(liveTrailingStop && liveTrailDistancePrice > 0.0)
          {
-            double profitPoints = (openPrice - ask) / point;
-            if(profitPoints >= InpTrailTriggerPoints)
+            double trailDist = liveTrailDistancePrice;
             {
-               double proposedSL = NormalizeDouble(ask + liveTrailDistancePoints * point, digits);
-               if(proposedSL < (ask + minDistance)) proposedSL = NormalizeDouble(ask + minDistance, digits);
-               if(tickSize > 0) proposedSL = NormalizeDouble(MathCeil(proposedSL / tickSize) * tickSize, digits);
-               
-               if((currentSL == 0 || proposedSL < (currentSL - InpTrailStepPoints * point)) && proposedSL < openPrice && proposedSL >= (ask + minDistance))
+               double trailStep = MathMax(trailDist * 0.25, minDistance);
+               if((openPrice - ask) >= MathMax(trailDist, minDistance))
                {
-                  if(trade.PositionModify(ticket, proposedSL, currentTP))
+                  double proposedSL = NormalizeDouble(ask + trailDist, digits);
+                  if(tickSize > 0) proposedSL = NormalizeDouble(MathCeil(proposedSL / tickSize) * tickSize, digits);
+
+                  bool canMove = (currentSL <= 0.0) || (proposedSL <= (currentSL - trailStep));
+                  if(canMove && proposedSL < openPrice && proposedSL >= (ask + minDistance))
                   {
-                     Print("MarketAI Smart Trailing: SL advanced to ", proposedSL, " (+", (openPrice - proposedSL) / point, " pts profit locked)");
+                     if(trade.PositionModify(ticket, proposedSL, currentTP))
+                     {
+                        Print("MarketAI Smart Trailing: SL advanced to ", proposedSL, " (+", DoubleToString((openPrice - proposedSL) / point, 1), " pts profit locked)");
+                     }
                   }
                }
             }

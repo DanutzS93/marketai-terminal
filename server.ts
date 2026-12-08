@@ -3347,6 +3347,32 @@ interface Mt5ReportedQuote {
 }
 const mt5LiveQuoteMemory: Record<string, Mt5ReportedQuote> = {};
 
+/**
+ * Trailing distance in PRICE units for the symbol the EA is polling, derived from the manual
+ * settings on the risk page (per-instrument value, then the explicit override, then the base value).
+ * The EA multiplies its own symbol point, so sending price units keeps every broker's digits and
+ * point size out of the calculation. 0 means trailing is disabled or unresolved.
+ */
+function resolveTrailingStopDistancePrice(riskSettings: any, brokerSymbol: string): number {
+  if (!riskSettings || riskSettings.trailingStop !== true) return 0;
+  const instrumentId = brokerSymbol ? mapBrokerSymbolToInstrumentId(brokerSymbol) : null;
+  if (!instrumentId) return 0;
+
+  const overrides = riskSettings.trailingStopCustomOverrides || {};
+  const perAsset = riskSettings.trailingStopPointsPerAsset || {};
+  let value = 0;
+  if (typeof overrides[instrumentId] === 'number') value = overrides[instrumentId];
+  else if (typeof perAsset[instrumentId] === 'number') value = perAsset[instrumentId];
+  if (!(value > 0) && typeof riskSettings.trailingStopPoints === 'number') value = riskSettings.trailingStopPoints;
+  if (!(value > 0)) return 0;
+
+  const id = String(instrumentId).toUpperCase();
+  if (['EURUSD', 'GBPUSD', 'AUDUSD', 'NZDUSD', 'USDCAD', 'USDCHF'].includes(id)) return value * 0.0001;
+  if (['USDJPY', 'EURJPY', 'GBPJPY', 'AUDJPY'].includes(id)) return value * 0.01;
+  // Gold, silver, indices and futures are already expressed in price units on the risk page.
+  return value;
+}
+
 function mapBrokerSymbolToInstrumentId(brokerSymbol: string): string | null {
   if (!brokerSymbol) return null;
   const b = brokerSymbol.toUpperCase().trim();
@@ -8229,6 +8255,7 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     trailingStopCustomOverrides: userRisk.trailingStopCustomOverrides || {},
     leverage: typeof userRisk.leverage === 'number' ? userRisk.leverage : (matchedUser.leverage || 100),
     stopTradingOnLoss: userRisk.stopTradingOnLoss === true,
+    trailingStopDistancePrice: resolveTrailingStopDistancePrice(userRisk, symbolParam),
     todayRealizedPnl: todayRealizedPnl,
     todayPnlSource: todayPnlSource,
     tradingHaltedByStopOnLoss: haltedByStopOnLoss,
