@@ -34,7 +34,7 @@ export const ApiKeysModal: React.FC<ApiKeysModalProps> = ({
 
   const isAdmin = user?.role === 'admin' || user?.username.toLowerCase() === 'admin';
   const defaultLse = (import.meta as any).env?.VITE_LSE_API_KEY || '';
-  const defaultTwelveData = (import.meta as any).env?.VITE_TWELVE_DATA_API_KEY || 'a3f771a8bef24d059d345a9bbdaec2f5';
+  const defaultTwelveData = (import.meta as any).env?.VITE_TWELVE_DATA_API_KEY || '';
   const [geminiApiKey, setGeminiApiKey] = useState(apiKeys.geminiApiKey || '');
   const [lseKey, setLseKey] = useState(apiKeys.lseKey || defaultLse);
   const [twelveDataKey, setTwelveDataKey] = useState(apiKeys.twelveDataKey || defaultTwelveData);

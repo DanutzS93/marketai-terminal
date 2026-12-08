@@ -29,7 +29,7 @@ import {
   Check,
 } from 'lucide-react';
 import { TradingSignal, InstrumentId, TimeFrame, UserProfile, MarketQuote } from '../types';
-import { getOutcomeBadgeDetails, getEffectiveOutcomeStatus, getLocalizedSignalText, formatFullDateTime, getCancellationReason, calculateExecutionType, getOrCalculateVolumeProfileLevels, formatSignalPrice, calculateTradePnLMetrics, calculateSignalStats, isSignalWin, isSignalLoss, isSignalCancelled } from '../utils/signalUtils';
+import { getOutcomeBadgeDetails, getEffectiveOutcomeStatus, isFinalSignalOutcome, getLocalizedSignalText, formatFullDateTime, getCancellationReason, calculateExecutionType, getOrCalculateVolumeProfileLevels, formatSignalPrice, calculateTradePnLMetrics, calculateSignalStats, isSignalWin, isSignalLoss, isSignalCancelled } from '../utils/signalUtils';
 import { getMarketScheduleStatus } from '../utils/marketSchedule';
 import { SignalHistoryStatsModal } from './SignalHistoryStatsModal';
 import { SignalDetailsModal } from './SignalDetailsModal';
@@ -1055,12 +1055,12 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
               <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
               <div>
                 <strong className="font-bold block text-emerald-300">
-                  {lang === 'ro' ? '🎯 TP1 Atins & Break-Even (BE) Atins – Trade Închis' : '🎯 TP1 Hit & Break-Even (BE) Hit – Trade Closed'}
+                  {lang === 'ro' ? '🎯 TP1 Atins – Închidere Integrală' : '🎯 TP1 Hit – Full Close'}
                 </strong>
                 <span>
                   {lang === 'ro'
-                    ? `S-a securizat profitul pe 70% din poziție la TP1. Restul de 30% s-a închis pe Break-Even ($${featuredSignal.entryPrice}). Tranzacție finalizată.`
-                    : `Profit secured on 70% of position at TP1. Remaining 30% closed at Break-Even ($${featuredSignal.entryPrice}). Trade completed.`}
+                    ? `Poziția a fost închisă integral la TP1 (1.2R). Nu se mai lasă runner pe Break-Even. Tranzacție finalizată.`
+                    : `The position was fully closed at TP1 (1.2R). No break-even runner is left open. Trade completed.`}
                 </span>
               </div>
             </div>
@@ -1073,8 +1073,8 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                 </strong>
                 <span>
                   {lang === 'ro'
-                    ? `Odată ce trade-ul a atins TP1, se recomandă închiderea a 70% din poziție și mutarea Stop Loss-ului la Break-Even (BE = $${featuredSignal.entryPrice}).`
-                    : `Once the trade hits TP1, it is recommended to close 70% of position and move Stop Loss to Break-Even (BE = $${featuredSignal.entryPrice}).`}
+                    ? `TP1 atins: închideți integral poziția (1.2R). Nu se mai lasă runner pe Break-Even.`
+                    : `TP1 hit: close the full position (1.2R). No break-even runner is left open.`}
                 </span>
               </div>
             </div>
@@ -1384,12 +1384,12 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                 {sig.isBeHitAfterTp1 ? (
                   <div className="p-2.5 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 text-[11px]">
                     <span className="font-bold text-emerald-300 block uppercase text-[10px] font-mono">
-                      🎯 {lang === 'ro' ? 'TP1 Atins & BE Atins' : 'TP1 Hit & BE Hit'}
+                      🎯 {lang === 'ro' ? 'TP1 Atins – Închidere Integrală' : 'TP1 Hit – Full Close'}
                     </span>
                     <p className="text-emerald-300 mt-0.5">
                       {lang === 'ro'
-                        ? `70% profit securizat la TP1. Restul de 30% închis la Break-Even ($${sig.entryPrice}). Trade închis.`
-                        : `70% profit locked at TP1. Remaining 30% closed at Break-Even ($${sig.entryPrice}). Trade closed.`}
+                        ? `Poziție închisă integral la TP1 (1.2R). Trade închis.`
+                        : `Position fully closed at TP1 (1.2R). Trade closed.`}
                     </p>
                   </div>
                 ) : (sig.outcomeStatus === 'TP1_HIT' || sig.firstHitMilestone === 'TP1') && (
@@ -1399,8 +1399,8 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                     </span>
                     <p className="text-amber-200 mt-0.5">
                       {lang === 'ro'
-                        ? `TP1 Atins! Închideți 70% din poziție și mutați SL la BE ($${sig.entryPrice}).`
-                        : `TP1 Hit! Close 70% of position and move SL to BE ($${sig.entryPrice}).`}
+                        ? `TP1 Atins! Închideți integral poziția (1.2R).`
+                        : `TP1 Hit! Close the full position (1.2R).`}
                     </p>
                   </div>
                 )}
@@ -1416,7 +1416,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                 <div className="flex items-center justify-between gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
                   {(() => {
                     const effOutcome = getEffectiveOutcomeStatus(sig);
-                    const isClosedTrade = sig.status === 'CLOSED' || effOutcome === 'CANCELLED' || effOutcome === 'SL_HIT' || effOutcome === 'TP3_HIT' || effOutcome.startsWith('MANUAL_');
+                    const isClosedTrade = sig.status === 'CLOSED' || isFinalSignalOutcome(effOutcome);
                     if (isClosedTrade) return null;
                     return (
                       <button
@@ -1687,7 +1687,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                         {/* Buton X - Închide Trade (MT5 & NinjaTrader) */}
                         {(() => {
                           const effOutcome = getEffectiveOutcomeStatus(sig);
-                          const isClosedTrade = sig.status === 'CLOSED' || effOutcome === 'CANCELLED' || effOutcome === 'SL_HIT' || effOutcome === 'TP3_HIT' || effOutcome.startsWith('MANUAL_');
+                          const isClosedTrade = sig.status === 'CLOSED' || isFinalSignalOutcome(effOutcome);
                           if (isClosedTrade) return null;
                           return (
                             <button

@@ -51,14 +51,14 @@ export function calculateSignalAchievedRR(
     case 'TP1_HIT': {
       const tp1Dist = Math.abs(signal.targetPrice1 - signal.entryPrice);
       const rawRr = tp1Dist / riskDist;
-      // If BE hit after TP1, 70% was scaled out at TP1 and 30% closed at BE
-      const rrValue = signal.isBeHitAfterTp1 ? rawRr * 0.7 : rawRr;
+      // TP1 is a full close at 1.2R, so the achieved result is the full TP1 distance
+      const rrValue = rawRr;
       const rr = Math.round(Math.max(rrValue, 1.0) * 10) / 10;
       return {
         rr,
         status: 'WIN',
         label: signal.isBeHitAfterTp1
-          ? (isRo ? 'TP1 Hit + BE Închis 🎯' : 'TP1 Hit + BE Closed 🎯')
+          ? (isRo ? 'TP1 Închis Integral (1.2R) 🎯' : 'TP1 Full Close (1.2R) 🎯')
           : (isRo ? 'TP1 Securizat 🎯' : 'TP1 Secured 🎯'),
       };
     }

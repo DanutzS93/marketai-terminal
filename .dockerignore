@@ -4,6 +4,21 @@ dist
 .backups
 .restore_points
 *.log
-.env.local
 scratch
 .system_generated
+
+# Secrets — must never be baked into an image layer
+.env
+.env.*
+!.env.example
+
+# Local databases, backups and archives (password hashes, client API keys, user data)
+*_db.json
+*_db.json.bak
+*.bak
+*.zip
+data/
+
+# Local EA copies
+*.mq5
+*.ex5

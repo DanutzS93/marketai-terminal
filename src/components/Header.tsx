@@ -32,6 +32,56 @@ import { isTabLocked, canAccessEaExecution, TIER_CONFIGS } from '../utils/subscr
 
 export type ActiveTab = 'overview' | 'signals' | 'scheduler' | 'journal' | 'rules' | 'risk' | 'macro';
 
+const TICKER_IDS: InstrumentId[] = ['NASDAQ', 'SPX500', 'DOW_JONES', 'GOLD', 'NQ_F', 'ES_F', 'YM_F', 'GC_F', 'EURUSD', 'GBPUSD', 'USDJPY'];
+const LSE_IDS: InstrumentId[] = ['GOLD', 'NQ_F', 'ES_F', 'YM_F', 'GC_F', 'EURUSD', 'GBPUSD', 'USDJPY'];
+
+const TICKER_FORMAT: Record<InstrumentId, { label: string; decimals: number; prefix: string }> = {
+  NASDAQ: { label: 'NAS100', decimals: 2, prefix: '$' },
+  SPX500: { label: 'SPX500', decimals: 2, prefix: '$' },
+  DOW_JONES: { label: 'US30', decimals: 2, prefix: '$' },
+  GOLD: { label: 'XAU', decimals: 2, prefix: '$' },
+  NQ_F: { label: 'NQ.F', decimals: 2, prefix: '$' },
+  ES_F: { label: 'ES.F', decimals: 2, prefix: '$' },
+  YM_F: { label: 'DOW.F', decimals: 2, prefix: '$' },
+  GC_F: { label: 'GC.F', decimals: 2, prefix: '$' },
+  EURUSD: { label: 'EUR/USD', decimals: 5, prefix: '' },
+  GBPUSD: { label: 'GBP/USD', decimals: 5, prefix: '' },
+  USDJPY: { label: 'USD/JPY', decimals: 3, prefix: '' },
+};
+
+const STALE_AFTER_MS = 120000;
+const CLOSED_AFTER_MS = 60 * 60000;
+
+/** Compact freshness badge: age in minutes, or "Closed" when the quote is more than an hour old. */
+function describeQuoteAge(timestamp: string, lang: 'ro' | 'en') {
+  const ageMs = Date.now() - new Date(timestamp).getTime();
+  const minutes = Math.floor(ageMs / 60000);
+  if (ageMs < STALE_AFTER_MS) return { isStale: false, label: null as string | null, title: undefined as string | undefined };
+  const label = ageMs >= CLOSED_AFTER_MS ? (lang === 'ro' ? 'Închis' : 'Closed') : `${minutes}m`;
+  const title =
+    lang === 'ro'
+      ? `Ultima cotă: ${new Date(timestamp).toLocaleString('ro-RO')}`
+      : `Last quote: ${new Date(timestamp).toLocaleString('en-US')}`;
+  return { isStale: true, label, title };
+}
+
+/** Status of the LSE feed, based on the freshest LSE quote available. */
+function describeLseFeed(quotes: Record<InstrumentId, MarketQuote>, lang: 'ro' | 'en') {
+  const ages = LSE_IDS.map((id) => quotes[id]?.timestamp)
+    .filter((ts): ts is string => Boolean(ts))
+    .map((ts) => Date.now() - new Date(ts).getTime())
+    .filter((ms) => Number.isFinite(ms));
+  if (ages.length === 0) return { dotClass: 'bg-rose-500', label: 'LSE FEED OFFLINE' };
+  const newestMs = Math.min(...ages);
+  if (newestMs > STALE_AFTER_MS) {
+    return {
+      dotClass: 'bg-amber-400',
+      label: `LSE FEED • ${lang === 'ro' ? 'ÎNTÂRZIAT' : 'DELAYED'} ${Math.max(1, Math.round(newestMs / 60000))}m`,
+    };
+  }
+  return { dotClass: 'bg-cyan-400 animate-pulse', label: `LSE FEED • ${Math.max(1, Math.round(newestMs / 1000))}s` };
+}
+
 interface HeaderProps {
   quotes: Record<InstrumentId, MarketQuote>;
   selectedInstrument: InstrumentId;
@@ -105,6 +155,8 @@ export const Header: React.FC<HeaderProps> = ({
     setIsMenuOpen(false);
   };
 
+
+  const lseFeed = describeLseFeed(quotes, lang);
 
   const isMt5Linked = Boolean(user?.mt5AccountNumber);
   const balanceValue = typeof user?.accountBalance === 'number' ? user.accountBalance : (isMt5Linked ? null : 100000);
@@ -732,53 +784,35 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </div>
 
-          {(['NASDAQ', 'SPX500', 'DOW_JONES', 'GOLD', 'NQ_F', 'ES_F', 'YM_F', 'GC_F', 'EURUSD', 'GBPUSD', 'USDJPY'] as InstrumentId[]).map((id) => {
+          {TICKER_IDS.map((id) => {
             const q = quotes[id];
+            const fmt = TICKER_FORMAT[id];
             const hasRealPrice = Boolean(q && typeof q.price === 'number' && q.price > 0 && !isNaN(q.price));
             const isPositive = hasRealPrice && (q.changePercent || 0) >= 0;
             const isSelected = selectedInstrument === id;
 
-            const displayLabel =
-              id === 'NASDAQ'
-                ? 'NAS100'
-                : id === 'SPX500'
-                ? 'SPX500'
-                : id === 'DOW_JONES'
-                ? 'US30'
-                : id === 'GOLD'
-                ? 'XAU'
-                : id === 'NQ_F'
-                ? 'NQ.F'
-                : id === 'ES_F'
-                ? 'ES.F'
-                : id === 'YM_F'
-                ? 'DOW.F'
-                : id === 'GC_F'
-                ? 'GC.F'
-                : id === 'EURUSD'
-                ? 'EUR/USD'
-                : id === 'GBPUSD'
-                ? 'GBP/USD'
-                : 'USD/JPY';
+            const displayLabel = fmt.label;
 
-            const formattedPrice =
-              !hasRealPrice
-                ? '-'
-                : id === 'EURUSD' || id === 'GBPUSD'
-                ? `${q.price.toFixed(5)}`
-                : id === 'USDJPY'
-                ? `${q.price.toFixed(3)}`
-                : `$${q.price.toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+            const formattedPrice = !hasRealPrice
+              ? '-'
+              : fmt.prefix
+                ? `${fmt.prefix}${q.price.toLocaleString('en-US', { minimumFractionDigits: fmt.decimals, maximumFractionDigits: fmt.decimals })}`
+                : q.price.toFixed(fmt.decimals);
 
             const btnClass = isSelected
               ? 'liquid-indigo border border-indigo-400/50 text-white font-bold shadow-[0_0_15px_rgba(99,102,241,0.35)] ring-1 ring-indigo-400/40'
               : 'bg-slate-900/60 hover:bg-slate-800/80 text-slate-300 border border-white/5 hover:border-white/15';
 
+            // Freshness: a quote older than 2 minutes is not live, so a stale close never looks live.
+            const freshness = hasRealPrice && q.timestamp ? describeQuoteAge(q.timestamp, lang) : { isStale: false, label: null, title: undefined };
+            const { isStale, label: staleLabel, title: staleTitle } = freshness;
+
             return (
               <button
                 key={id}
                 onClick={() => onSelectInstrument(id)}
-                className={`flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 rounded-lg transition-colors duration-150 text-xs cursor-pointer ${btnClass}`}
+                title={staleTitle}
+                className={`flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 rounded-lg transition-colors duration-150 text-xs cursor-pointer ${btnClass} ${isStale ? 'opacity-70' : ''}`}
               >
                 <span className="font-semibold text-slate-400">{displayLabel}:</span>
                 <span className={`font-mono font-bold ${
@@ -790,20 +824,38 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}>
                   {formattedPrice}
                 </span>
-                {hasRealPrice ? (
+                {/* No percentage when the reference is missing (expired close, no live print yet).
+                    "~" marks a variation measured from the session open, not from a real close. */}
+                {hasRealPrice && q.previousCloseSource !== 'None' ? (
                   <span
                     className={`text-[10px] font-medium font-mono px-1.5 py-0.5 rounded border ${
                       isPositive
                         ? 'liquid-emerald text-emerald-300 border-emerald-500/30'
                         : 'liquid-rose text-rose-300 border-rose-500/30'
                     }`}
+                    title={
+                      q.previousCloseSource === 'SessionOpen'
+                        ? lang === 'ro'
+                          ? 'Față de deschiderea sesiunii (închiderea anterioară nu e încă disponibilă)'
+                          : 'From the session open (previous close not available yet)'
+                        : undefined
+                    }
                   >
+                    {q.previousCloseSource === 'SessionOpen' ? '~' : ''}
                     {isPositive ? '+' : ''}
                     {q.changePercent}%
                   </span>
                 ) : (
                   <span className="text-[10px] font-medium font-mono px-1.5 py-0.5 rounded border bg-slate-800/40 text-slate-500 border-white/5">
                     -
+                  </span>
+                )}
+                {isStale && staleLabel && (
+                  <span
+                    className="text-[9px] font-bold font-mono px-1 py-0.5 rounded border bg-amber-500/10 text-amber-300 border-amber-500/30 uppercase tracking-wide"
+                    title={staleTitle}
+                  >
+                    {staleLabel}
                   </span>
                 )}
               </button>
@@ -814,7 +866,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex items-center gap-3 text-[11px] font-semibold min-w-max">
           <div className="flex items-center gap-2 text-[10px] text-slate-400 uppercase tracking-wider font-mono">
             <span className="flex items-center gap-1.5 text-cyan-400 bg-cyan-950/40 border border-cyan-500/30 px-2 py-0.5 rounded-md">
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span> LSE FEED • 12ms
+              <span className={`w-1.5 h-1.5 rounded-full ${lseFeed.dotClass}`}></span> {lseFeed.label}
             </span>
           </div>
         </div>

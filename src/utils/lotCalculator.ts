@@ -347,13 +347,13 @@ export function calculatePositionMetrics({
 
   // Target prices and profits
   const isLong = entryPrice >= stopLossPrice;
-  const tp1Price = isLong ? entryPrice + priceDistance * 1.5 : entryPrice - priceDistance * 1.5;
+  const tp1Price = isLong ? entryPrice + priceDistance * 1.2 : entryPrice - priceDistance * 1.2;
   const tp2Price = isLong ? entryPrice + priceDistance * 2.5 : entryPrice - priceDistance * 2.5;
   const tp3Price = isLong ? entryPrice + priceDistance * 3.5 : entryPrice - priceDistance * 3.5;
 
   const actualLots = roundedLots > 0 ? roundedLots : calculatedLots;
   const lossAtSL = actualLots * priceDistance * pointValue;
-  const tp1Profit = actualLots * (priceDistance * 1.5) * pointValue;
+  const tp1Profit = actualLots * (priceDistance * 1.2) * pointValue;
   const tp2Profit = actualLots * (priceDistance * 2.5) * pointValue;
   const tp3Profit = actualLots * (priceDistance * 3.5) * pointValue;
 

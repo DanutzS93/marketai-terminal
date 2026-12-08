@@ -742,7 +742,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                     </span>
                   </div>
                   <span className="text-[10px] text-slate-400 block mt-0.5">
-                    {lang === 'ro' ? 'Închide 70% la TP1 și mută automat SL la Entry (Zero Risc)' : 'Closes 70% at TP1 and auto-moves SL to Entry (Zero Risk)'}
+                    {lang === 'ro' ? 'Închide integral poziția la TP1 (1.2R)' : 'Closes the full position at TP1 (1.2R)'}
                   </span>
                 </div>
                 <input
@@ -1272,7 +1272,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                 <div className="flex justify-between items-center">
                   <span className="text-slate-400 font-sans flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                    {lang === 'ro' ? 'Profit la TP1 (1:1.5) [' + calculation.tp1Price + ']:' : 'TP1 Profit (1:1.5) [' + calculation.tp1Price + ']:'}
+                    {lang === 'ro' ? 'Profit la TP1 (1:1.2) [' + calculation.tp1Price + ']:' : 'TP1 Profit (1:1.2) [' + calculation.tp1Price + ']:'}
                   </span>
                   <span className="font-bold text-emerald-400">+${calculation.tp1Profit.toFixed(2)}</span>
                 </div>

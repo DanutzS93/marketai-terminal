@@ -23,3 +23,5 @@ invite_codes_db.json
 *_db.json.bak
 fly.toml
 data/daily_macro_briefing_cache.json
+data/lse_session_ref.json
+data/lse_daily_prev_close.json

@@ -51,8 +51,10 @@ export interface MarketQuote {
   low: number;
   open: number;
   previousClose: number;
+  /** What the daily change is measured against: MT5 broker close, a real provider close, the first print of the session, or nothing (variation hidden). */
+  previousCloseSource?: 'MT5' | 'Close' | 'SessionOpen' | 'None';
   volume: string;
-  source: 'LSE' | 'WebSocket Live Stream' | 'Twelve Data' | 'Yahoo Finance' | 'Live Market Feed' | 'MT5 Bridge' | 'Yahoo Finance (Close)';
+  source: 'LSE' | 'WebSocket Live Stream' | 'Twelve Data' | 'Yahoo Finance' | 'Live Market Feed' | 'MT5 Bridge' | 'Yahoo Finance (Close)' | 'Fallback';
   timestamp: string;
   rsi: number;
   macd: {
@@ -141,6 +143,11 @@ export interface TradingSignal {
   realizedProfit?: number;
   liveProfit?: number;
   exitPrice?: number;
+  // Maximum Favorable / Adverse Excursion tracking (price levels and R multiples reached while running)
+  mfePrice?: number;
+  maePrice?: number;
+  mfeR?: number;
+  maeR?: number;
   closedAt?: string;
   isManualClose?: boolean;
   closedManually?: boolean;

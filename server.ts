@@ -28,7 +28,7 @@ import {
   migrateAllDataToSupabase,
   checkSupabaseTablesExist,
 } from './src/utils/supabaseDb';
-import { filter30DaySignals, calculateDynamicInstrumentTimeframeSL } from './src/utils/signalUtils';
+import { filter30DaySignals, calculateDynamicInstrumentTimeframeSL, resolveAtrStopDistance, calculateSignalExcursion, isFinalSignalOutcome } from './src/utils/signalUtils';
 import { isSignalExpiredByMarketClose, isMarketClosedUniversal } from './src/utils/marketSchedule';
 import { TradeSchedulerConfig, ScheduledTradeRow, ScheduledExecutionLog, InstrumentId, TimeFrame, DailyMacroBriefing } from './src/types';
 import { getDailyMacroBriefingWithCache } from './src/utils/dailyMacroBriefingService';
@@ -59,9 +59,7 @@ function checkAndAutoCancelUnactivatedSignals(user: StoredUser): boolean {
     const isUnactivated = !s.isEntryTriggered || s.outcomeStatus === 'PENDING';
     const isNotFinal =
       s.status !== 'CANCELLED' &&
-      s.outcomeStatus !== 'CANCELLED' &&
-      s.outcomeStatus !== 'SL_HIT' &&
-      s.outcomeStatus !== 'TP3_HIT';
+      !isFinalSignalOutcome(s.outcomeStatus);
 
     if (isUnactivated && isNotFinal && isSignalExpiredByMarketClose(s.createdAt, now)) {
       s.status = 'CANCELLED';
@@ -225,41 +223,23 @@ async function saveInviteCodesDb(codes: Record<string, StoredInviteCode>, modifi
   }
 }
 
-// Allowed invitation codes
-const VALID_INVITE_CODES = [
-  'TRADING2026',
-  'VIP2026',
-  'GOLD2026',
-  'AISTUDIO',
-  'INVITE2026',
-  'MARKETAI',
-  'PRO2026',
-  'DANUTZ2026',
-  'ADMIN2026',
-  'MASTER2026',
-];
-
+// Invitation codes are accepted only when they exist in invite_codes_db (admin-managed status,
+// usage limit and expiry). There is no hard-coded list and no prefix matching: any code that is not
+// in the database is rejected, and a code deactivated by the admin stops working immediately.
 function isInviteCodeValid(code?: string): boolean {
   if (!code) return false;
   const clean = code.trim().toUpperCase();
-  const customCodes = loadInviteCodesDb();
-  if (customCodes[clean]) {
-    const item = customCodes[clean];
-    if (item.isActive === false) return false;
-    if (item.maxUses && item.usesCount >= item.maxUses) return false;
-    if (item.expiresAt && new Date(item.expiresAt).getTime() < Date.now()) return false;
-    if (item.validityDays && item.createdAt) {
-      const createdTime = new Date(item.createdAt).getTime();
-      const expiresTime = createdTime + item.validityDays * 24 * 60 * 60 * 1000;
-      if (Date.now() > expiresTime) return false;
-    }
-    return true;
+  const item = loadInviteCodesDb()[clean];
+  if (!item) return false;
+  if (item.isActive === false) return false;
+  if (item.maxUses && item.usesCount >= item.maxUses) return false;
+  if (item.expiresAt && new Date(item.expiresAt).getTime() < Date.now()) return false;
+  if (item.validityDays && item.createdAt) {
+    const createdTime = new Date(item.createdAt).getTime();
+    const expiresTime = createdTime + item.validityDays * 24 * 60 * 60 * 1000;
+    if (Date.now() > expiresTime) return false;
   }
-  if (VALID_INVITE_CODES.includes(clean)) return true;
-  if (clean.startsWith('TRADING') || clean.startsWith('VIP') || clean.startsWith('INVITE') || clean.startsWith('GOLD') || clean.startsWith('ADMIN') || clean.startsWith('PRO')) {
-    return true;
-  }
-  return false;
+  return true;
 }
 
 function getDaysLeft(expiresAtIso?: string, role?: string): number {
@@ -675,6 +655,23 @@ function formatUserForClient(u: StoredUser) {
   };
 }
 
+/**
+ * Admin CRM view of a user. It never includes secrets that belong to the customer: no third-party
+ * API keys (Gemini / LSE / Twelve Data) and no MT5/NinjaTrader bridge keys. The admin list only
+ * needs account state, so `hasThirdPartyKeys` tells the UI whether the customer stored their keys.
+ */
+function formatUserForAdmin(u: StoredUser) {
+  const full = formatUserForClient(u);
+  const { apiKeys, mt5ApiKey, ninjaTraderApiKey, bridgeAccounts, ...safe } = full;
+  return {
+    ...safe,
+    bridgeAccounts: (bridgeAccounts || []).map(({ apiKey, ...account }: any) => account),
+    hasThirdPartyKeys: Boolean(
+      u.apiKeys?.geminiApiKey || u.apiKeys?.lseKey || (u.apiKeys as any)?.twelveDataKey
+    ),
+  };
+}
+
 // Active subscription verification helper
 function isSubscriptionActive(u: StoredUser): boolean {
   if (!u) return false;
@@ -761,7 +758,7 @@ app.post('/api/auth/register', async (req, res) => {
 
   if (!isInviteCodeValid(inviteCode)) {
     return res.status(400).json({
-      error: 'Codul de invitație este nevalid! Solicitați un cod valid de la persoana care v-a trimis link-ul (ex: TRADING2026).',
+      error: 'Codul de invitație este nevalid sau expirat! Solicitați un cod valid de la persoana care v-a trimis link-ul.',
     });
   }
 
@@ -774,18 +771,14 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   const cleanCode = inviteCode.trim().toUpperCase();
-  const isUserAdmin = lowerUser === 'admin';
-  // New accounts get an explicit package: the one attached to the custom invite code, otherwise Basic.
-  // (Before, no tier was stored and everybody received Diamond by default.)
+  // Self-registration always creates a regular user. Admin rights are granted only by an existing
+  // admin (role/tier changes), never by choosing a username such as "admin".
   const inviteItem = loadInviteCodesDb()[cleanCode];
-  const signupTier: 'basic' | 'gold' | 'diamond' = isUserAdmin
-    ? 'diamond'
-    : inviteItem && ['basic', 'gold', 'diamond'].includes(String(inviteItem.tier))
+  const signupTier: 'basic' | 'gold' | 'diamond' =
+    inviteItem && ['basic', 'gold', 'diamond'].includes(String(inviteItem.tier))
       ? (inviteItem.tier as 'basic' | 'gold' | 'diamond')
       : 'basic';
-  const expiresAt = isUserAdmin
-    ? '2099-12-31T23:59:59.000Z'
-    : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
   const userId = `usr_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
   const token = `tok_${crypto.randomBytes(32).toString('hex')}`;
@@ -797,7 +790,7 @@ app.post('/api/auth/register', async (req, res) => {
     createdAt: new Date().toISOString(),
     token: token,
     tokens: [token],
-    role: isUserAdmin ? 'admin' : 'user',
+    role: 'user',
     status: 'active',
     subscriptionExpiresAt: expiresAt,
     subscriptionTier: signupTier,
@@ -1075,7 +1068,9 @@ app.post('/api/user/sync-data', async (req, res) => {
             pnl: existing.pnl !== undefined ? existing.pnl : s.pnl,
             realizedProfit: existing.realizedProfit !== undefined ? existing.realizedProfit : s.realizedProfit,
             currentMarketPrice: (existing.currentMarketPrice && existing.currentMarketPrice > 0) ? existing.currentMarketPrice : s.currentMarketPrice,
-            status: (existing.status === 'RUNNING' || existing.status === 'CLOSED') ? existing.status : (s.status || existing.status),
+            status: (existing.status === 'CLOSED' || s.status === 'CLOSED')
+              ? 'CLOSED'
+              : (existing.status === 'RUNNING' ? 'RUNNING' : (s.status || existing.status)),
             outcomeStatus: (existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus),
             placedAccounts: { ...(s.placedAccounts || {}), ...(existing.placedAccounts || {}) },
           });
@@ -1369,7 +1364,7 @@ app.post('/api/user/close-trade', async (req, res) => {
       executionType: targetSig.executionType || (isBuy ? 'BUY MARKET' : 'SELL MARKET'),
       entryPrice: targetSig.entryPrice,
       stopLoss: targetSig.stopLoss,
-      takeProfit: targetSig.targetPrice3 || targetSig.targetPrice2 || targetSig.targetPrice1,
+      takeProfit: targetSig.targetPrice1 || targetSig.targetPrice2 || targetSig.targetPrice3,
       exitPrice: finalExit,
       rrAchieved: rr,
       pnl: finalPnl,
@@ -1425,7 +1420,7 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   const targetIds: string[] = Array.isArray(signalIds) && signalIds.length > 0
     ? signalIds.map(String)
     : (user.signals || [])
-        .filter((s: any) => s && s.outcomeStatus !== 'CANCELLED' && s.outcomeStatus !== 'SL_HIT' && s.outcomeStatus !== 'TP3_HIT')
+        .filter((s: any) => s && s.status !== 'CLOSED' && !s.closedAt && !isFinalSignalOutcome(s.outcomeStatus))
         .map((s: any) => String(s.id));
 
   const nowIso = new Date().toISOString();
@@ -1511,7 +1506,7 @@ app.get('/api/admin/users', (req, res) => {
   if (!admin) return res.status(403).json({ error: 'Acces interzis! Necesită drepturi de administrator.' });
 
   const users = loadUsersDb();
-  const formattedUsers = Object.values(users).map(formatUserForClient);
+  const formattedUsers = Object.values(users).map(formatUserForAdmin);
   return res.json({ users: formattedUsers });
 });
 
@@ -1616,7 +1611,7 @@ app.post('/api/admin/users/create', async (req, res) => {
   const lowerUser = username.trim().toLowerCase();
 
   let targetUser = Object.values(users).find((u) => u.username.toLowerCase() === lowerUser);
-  const passHash = Buffer.from(password).toString('base64');
+  const passHash = hashPassword(String(password));
   const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
 
   if (targetUser) {
@@ -1630,7 +1625,7 @@ app.post('/api/admin/users/create', async (req, res) => {
     return res.json({
       success: true,
       message: `Contul utilizatorului ${targetUser.username} a fost restabilit cu succes!`,
-      user: formatUserForClient(targetUser),
+      user: formatUserForAdmin(targetUser),
     });
   } else {
     // Create new user
@@ -1657,7 +1652,7 @@ app.post('/api/admin/users/create', async (req, res) => {
     return res.json({
       success: true,
       message: `Contul utilizatorului ${newUser.username} a fost creat și salvat în baza de date!`,
-      user: formatUserForClient(newUser),
+      user: formatUserForAdmin(newUser),
     });
   }
 });
@@ -1683,7 +1678,7 @@ app.post('/api/admin/users/:userId/extend-subscription', async (req, res) => {
 
   return res.json({
     success: true,
-    user: formatUserForClient(targetUser),
+    user: formatUserForAdmin(targetUser),
   });
 });
 
@@ -1705,7 +1700,7 @@ app.post('/api/admin/users/:userId/toggle-status', async (req, res) => {
 
   return res.json({
     success: true,
-    user: formatUserForClient(targetUser),
+    user: formatUserForAdmin(targetUser),
   });
 });
 
@@ -1729,7 +1724,7 @@ app.post('/api/admin/users/:userId/set-tier', async (req, res) => {
   return res.json({
     success: true,
     message: `Pachetul pentru ${targetUser.username} a fost actualizat la ${tier.toUpperCase()}.`,
-    user: formatUserForClient(targetUser),
+    user: formatUserForAdmin(targetUser),
   });
 });
 
@@ -1989,6 +1984,15 @@ app.post('/api/test-lse-key', async (req, res) => {
   const isEn = lang === 'en';
   const keyToTest = (apiKey && apiKey.trim()) || DEFAULT_LSE_KEY;
 
+  if (!keyToTest) {
+    return res.status(400).json({
+      success: false,
+      error: isEn
+        ? 'No LSE API key provided and no LSE_API_KEY configured on the server.'
+        : 'Nu a fost furnizată o cheie LSE și LSE_API_KEY nu este configurată pe server.',
+    });
+  }
+
   try {
     const response = await fetch('https://api.londonstrategicedge.com/vault/usage', {
       headers: { 'x-api-key': keyToTest },
@@ -2033,7 +2037,7 @@ app.post('/api/test-lse-key', async (req, res) => {
 app.post('/api/test-twelvedata-key', async (req, res) => {
   const { apiKey, lang = 'ro' } = req.body || {};
   const isEn = lang === 'en';
-  const keyToTest = (apiKey && apiKey.trim()) || process.env.TWELVE_DATA_API_KEY || 'a3f771a8bef24d059d345a9bbdaec2f5';
+  const keyToTest = (apiKey && apiKey.trim()) || DEFAULT_TWELVE_DATA_KEY;
 
   if (!keyToTest) {
     return res.status(400).json({
@@ -2651,8 +2655,10 @@ let lastLseResult: {
   usdjpy?: any;
   error?: string;
 } | null = null;
-const DEFAULT_LSE_KEY = process.env.LSE_API_KEY || process.env.DEFAULT_LSE_KEY || 'lse_live_9d965aeeefa18fa9c7225990bf4e4f4c';
-const DEFAULT_TWELVE_DATA_KEY = process.env.TWELVE_DATA_API_KEY || 'a3f771a8bef24d059d345a9bbdaec2f5';
+// Server-side market-data keys come only from the environment. Never hard-code them here or in the
+// client bundle: a key committed to source or shipped to the browser is a public key.
+const DEFAULT_LSE_KEY = String(process.env.LSE_API_KEY || process.env.DEFAULT_LSE_KEY || '').trim();
+const DEFAULT_TWELVE_DATA_KEY = String(process.env.TWELVE_DATA_API_KEY || '').trim();
 
 // Live WebSocket Cache for London Strategic Edge
 let lseWsInstance: any = null;
@@ -2747,7 +2753,8 @@ function getLseTick(aliases: string | string[]) {
 }
 
 function initLseWebSocket(apiKey?: string, force = false) {
-  const key = (apiKey && apiKey.trim()) || DEFAULT_LSE_KEY;
+  const key = ((apiKey && apiKey.trim()) || DEFAULT_LSE_KEY || '').trim();
+  if (!key) return; // No LSE key configured: leave the live feed disabled instead of using a shared key.
   lseLastActiveKey = key;
 
   if (force) {
@@ -3346,6 +3353,180 @@ setTimeout(pollCfdQuotesWorker, 300);
 // In-memory cache for LSE rolling quotes
 const lseQuoteMemory: Record<string, any> = {};
 
+// --- LSE daily variation references -------------------------------------------------------------
+// LSE ticks carry only price/bid/ask/volume/ts (no previous close). Two references are kept, both
+// persisted so a restart does not reset the variation:
+//   lseDailyPrevClose  real previous-session close per instrument (Twelve Data / Yahoo), valid for one UTC day.
+//   lseSessionRef      first live print of the current UTC day, used only when no real close exists yet.
+// An entry from an earlier day is never used: a variation against an expired close is not shown.
+const utcDayKey = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
+const LSE_SESSION_REF_FILE = path.join(process.cwd(), 'data', 'lse_session_ref.json');
+const LSE_PREV_CLOSE_FILE = path.join(process.cwd(), 'data', 'lse_daily_prev_close.json');
+
+type DayRef = { dayKey: string; price: number };
+type LsePrevCloseEntry = DayRef & { source: string };
+
+function readDayCache<T>(file: string): Record<string, T> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function persistDayCache(file: string, data: unknown, label: string) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(data), 'utf-8');
+  } catch (e: any) {
+    console.warn(`Could not persist ${label}:`, e?.message || e);
+  }
+}
+
+const lseDailyPrevClose = readDayCache<LsePrevCloseEntry>(LSE_PREV_CLOSE_FILE);
+const lseSessionRef: Record<string, DayRef> = (() => {
+  const today = utcDayKey();
+  const cached = readDayCache<DayRef>(LSE_SESSION_REF_FILE);
+  const kept: Record<string, DayRef> = {};
+  for (const [id, ref] of Object.entries(cached)) {
+    if (ref && ref.dayKey === today && ref.price > 0) kept[id] = ref;
+  }
+  return kept;
+})();
+
+/** A cached reference is usable only if it belongs to the current UTC day. */
+function todayRef<T extends DayRef>(cache: Record<string, T>, id: string, dayKey: string): T | undefined {
+  const entry = cache[id];
+  return entry && entry.dayKey === dayKey && entry.price > 0 ? entry : undefined;
+}
+
+const LSE_PREV_CLOSE_SOURCES: Record<string, { twelve?: string; yahoo?: string }> = {
+  GOLD: { twelve: 'XAU/USD' },
+  EURUSD: { twelve: 'EUR/USD' },
+  GBPUSD: { twelve: 'GBP/USD' },
+  USDJPY: { twelve: 'USD/JPY' },
+  NQ_F: { yahoo: 'NQ=F' },
+  ES_F: { yahoo: 'ES=F' },
+  YM_F: { yahoo: 'YM=F' },
+  GC_F: { yahoo: 'GC=F' },
+};
+
+function persistLsePrevCloses() {
+  persistDayCache(LSE_PREV_CLOSE_FILE, lseDailyPrevClose, 'LSE previous close');
+}
+
+async function fetchTwelveDataPrevClose(symbol: string): Promise<number> {
+  const key = process.env.TWELVE_DATA_API_KEY || DEFAULT_TWELVE_DATA_KEY;
+  if (!key) return 0;
+  const res = await fetch(
+    `https://api.twelvedata.com/quote?symbol=${encodeURIComponent(symbol)}&apikey=${key}`,
+    { signal: AbortSignal.timeout(5000) }
+  );
+  if (!res.ok) return 0;
+  const data = await res.json();
+  if (!data || data.status === 'error') return 0;
+  const prev = parseFloat(data.previous_close);
+  return Number.isFinite(prev) && prev > 0 ? prev : 0;
+}
+
+async function fetchYahooPrevDailyClose(symbol: string): Promise<number> {
+  try {
+    const res = await fetch(
+      `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=10d`,
+      {
+        signal: AbortSignal.timeout(6000),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        },
+      }
+    );
+    if (!res.ok) return 0;
+    const json = await res.json();
+    const result = json.chart?.result?.[0];
+    const stamps: number[] = result?.timestamp || [];
+    const closes: number[] = result?.indicators?.quote?.[0]?.close || [];
+    const today = utcDayKey();
+    // Last completed daily candle: the newest close whose UTC day is before today.
+    let prev = 0;
+    for (let i = 0; i < stamps.length; i++) {
+      const close = closes[i];
+      if (utcDayKey(stamps[i] * 1000) < today && typeof close === 'number' && Number.isFinite(close) && close > 0) {
+        prev = close;
+      }
+    }
+    return prev;
+  } catch {
+    return 0;
+  }
+}
+
+let refreshingLsePrevCloses = false;
+async function refreshLseDailyPrevCloses(): Promise<boolean> {
+  if (refreshingLsePrevCloses) return false;
+  refreshingLsePrevCloses = true;
+  const today = utcDayKey();
+  try {
+    // All sources in parallel: 8 sequential fetches could stall boot for ~40s on a slow network.
+    await Promise.all(
+      Object.entries(LSE_PREV_CLOSE_SOURCES).map(async ([id, src]) => {
+        if (todayRef(lseDailyPrevClose, id, today)) return;
+        let price = 0;
+        let source = '';
+        if (src.twelve) {
+          price = await fetchTwelveDataPrevClose(src.twelve).catch(() => 0);
+          if (price > 0) source = 'TwelveData';
+        }
+        if (!(price > 0) && src.yahoo) {
+          price = await fetchYahooPrevDailyClose(src.yahoo).catch(() => 0);
+          if (price > 0) source = 'Yahoo';
+        }
+        if (price > 0) {
+          lseDailyPrevClose[id] = { dayKey: today, price, source };
+        } else if (lseDailyPrevClose[id]) {
+          // Keep the expired entry on disk for diagnostics but never use it for a percentage.
+          console.warn(`[LSE] No previous close for ${id}; cached value from ${lseDailyPrevClose[id].dayKey} is not used.`);
+        }
+      })
+    );
+    persistLsePrevCloses();
+  } finally {
+    refreshingLsePrevCloses = false;
+  }
+  return Object.keys(LSE_PREV_CLOSE_SOURCES).every((id) => Boolean(todayRef(lseDailyPrevClose, id, today)));
+}
+
+// Retry quickly while some references are still missing (cold start, provider hiccup), then settle
+// into a 15-minute refresh that also rolls the cache over at the UTC day change.
+let lsePrevCloseRetries = 0;
+function scheduleLsePrevCloseRefresh(delayMs: number) {
+  setTimeout(async () => {
+    const complete = await refreshLseDailyPrevCloses().catch(() => false);
+    if (!complete && lsePrevCloseRetries < 5) {
+      lsePrevCloseRetries += 1;
+      scheduleLsePrevCloseRefresh(60 * 1000);
+    }
+  }, delayMs);
+}
+
+scheduleLsePrevCloseRefresh(1500);
+setInterval(() => {
+  lsePrevCloseRetries = 0;
+  refreshLseDailyPrevCloses().catch(() => {});
+}, 15 * 60 * 1000);
+
+// The 15-minute refresh leaves a window right after UTC midnight where every cached close is
+// yesterday's. Refetch immediately on the first tick of a new day, so no quote ever waits for it.
+let lseRefreshDay = utcDayKey();
+setInterval(() => {
+  const today = utcDayKey();
+  if (today === lseRefreshDay) return;
+  lseRefreshDay = today;
+  lsePrevCloseRetries = 0;
+  refreshLseDailyPrevCloses().catch(() => {});
+}, 30 * 1000);
+
 function buildLseQuote(cfg: LseInstrumentConfig) {
   const liveTick = getLseTick(cfg.tickKeys);
   const prevQuote = lseQuoteMemory[cfg.id];
@@ -3365,28 +3546,51 @@ function buildLseQuote(cfg: LseInstrumentConfig) {
     source = 'MT5 Bridge';
     volume = 'MT5 Live Stream';
   } else {
+    // No fresh LSE tick and no MT5 quote: this is a fallback value, not live data. Label it as such
+    // and keep the last known timestamp so the UI can show it as stale instead of "live now".
     price = prevQuote?.price || cfg.fallbackPrice;
-    source = prevQuote?.source || 'LSE';
+    source = prevQuote?.source || 'Fallback';
     volume = liveTick ? 'WebSocket Live Stream' : 'LSE Live Stream';
   }
   price = Number(price.toFixed(cfg.decimals));
 
-  let open = mt5Quote ? mt5Quote.open : (prevQuote?.open || cfg.fallbackPrevClose);
-  open = Number(open.toFixed(cfg.decimals));
+  // Reference for the daily variation. Only today's references are accepted: MT5 prevClose, else the
+  // real previous-session close, else the first live print of today. An entry from an older day is
+  // ignored, so a percentage is never computed against an expired close.
+  const dayKey = utcDayKey(now);
+  const sameSession = prevQuote?.sessionDay === dayKey;
+  const hasLivePrice = source === 'LSE' || source === 'MT5 Bridge';
 
-  let high = mt5Quote ? Math.max(mt5Quote.high, price) : (prevQuote ? Math.max(prevQuote.high, price) : price);
-  high = Number(high.toFixed(cfg.decimals));
-
-  let low = mt5Quote ? Math.min(mt5Quote.low, price) : (prevQuote ? Math.min(prevQuote.low, price) : price);
-  low = Number(low.toFixed(cfg.decimals));
-
-  let previousClose = mt5Quote?.prevClose || prevQuote?.previousClose || cfg.fallbackPrevClose;
+  let previousClose = mt5Quote?.prevClose || todayRef(lseDailyPrevClose, cfg.id, dayKey)?.price || 0;
+  let referenceSource = mt5Quote?.prevClose ? 'MT5' : previousClose > 0 ? 'Close' : 'None';
+  if (!(previousClose > 0)) {
+    let ref = todayRef(lseSessionRef, cfg.id, dayKey);
+    if (!ref && hasLivePrice) {
+      ref = { dayKey, price };
+      lseSessionRef[cfg.id] = ref;
+      persistDayCache(LSE_SESSION_REF_FILE, lseSessionRef, 'LSE session reference');
+    }
+    if (ref) {
+      previousClose = ref.price;
+      referenceSource = 'SessionOpen';
+    }
+  }
   previousClose = Number(previousClose.toFixed(cfg.decimals));
 
-  let change = Number((price - previousClose).toFixed(cfg.decimals));
+  // open/high/low stay untouched when the price is a stale fallback: writing them from a cached
+  // previous price produced an "open" that was not the session open.
+  let open = mt5Quote ? Number(mt5Quote.open.toFixed(cfg.decimals)) : (sameSession && prevQuote ? prevQuote.open : previousClose);
+  let high = mt5Quote
+    ? Number(Math.max(mt5Quote.high, price).toFixed(cfg.decimals))
+    : (sameSession && prevQuote ? Number(Math.max(prevQuote.high, price).toFixed(cfg.decimals)) : price);
+  let low = mt5Quote
+    ? Number(Math.min(mt5Quote.low, price).toFixed(cfg.decimals))
+    : (sameSession && prevQuote ? Number(Math.min(prevQuote.low, price).toFixed(cfg.decimals)) : price);
+
+  let change = previousClose > 0 ? Number((price - previousClose).toFixed(cfg.decimals)) : 0;
   let changePercent = previousClose > 0 ? Number((((price - previousClose) / previousClose) * 100).toFixed(2)) : 0;
 
-  let closes = prevQuote?.closes ? [...prevQuote.closes] : [previousClose];
+  let closes = sameSession && prevQuote?.closes ? [...prevQuote.closes] : [previousClose > 0 ? previousClose : price];
   if (closes.length === 0 || closes[closes.length - 1] !== price) {
     closes.push(price);
     if (closes.length > 30) closes = closes.slice(-30);
@@ -3407,9 +3611,17 @@ function buildLseQuote(cfg: LseInstrumentConfig) {
     low,
     open,
     previousClose,
+    previousCloseSource: referenceSource,
     volume,
     source,
-    timestamp: liveTick ? new Date(liveTick.ts).toISOString() : mt5Quote ? new Date(mt5Quote.timestamp).toISOString() : new Date().toISOString(),
+    // A fallback quote carries no new timestamp: keep the last real print's time (or the persisted
+    // reference's time), never "now", so the UI can flag it as stale instead of live.
+    timestamp: liveTick && price === liveTick.price
+      ? new Date(liveTick.ts).toISOString()
+      : mt5Quote && price === mt5Quote.price
+        ? new Date(mt5Quote.timestamp).toISOString()
+        : (prevQuote?.timestamp || (lseSessionRef[cfg.id]?.dayKey === dayKey ? new Date(`${dayKey}T00:00:00Z`).toISOString() : new Date(now).toISOString())),
+    sessionDay: dayKey,
     ...ind,
     trend,
     closes,
@@ -3419,8 +3631,12 @@ function buildLseQuote(cfg: LseInstrumentConfig) {
   return quote;
 }
 
-// Auto-boot WebSocket background listener
-initLseWebSocket(DEFAULT_LSE_KEY);
+// Auto-boot WebSocket background listener (only when a server-side LSE key is configured)
+if (DEFAULT_LSE_KEY) {
+  initLseWebSocket(DEFAULT_LSE_KEY);
+} else {
+  console.warn('[Market Data] LSE_API_KEY is not set: London Strategic Edge live feed is disabled.');
+}
 
 async function fetchLondonStrategicEdgeData(
   lseKey?: string,
@@ -6020,9 +6236,17 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
 
   // DYNAMIC ATR CALCULATIONS FOR VOLATILITY-BASED STOP LOSS & TAKE PROFITS
   const tf = sig.timeframe || '15m';
-  const dynamicSLDist = calculateDynamicInstrumentTimeframeSL(sig.instrumentId, sig.symbol, tf, mPrice);
-  const tfATR = Number((dynamicSLDist / 1.2).toFixed(decimals));
-  const baseATR = liveATR || sig.atrDaily || sig.atr || Number((dynamicSLDist * 3.5).toFixed(decimals));
+  const tableSLDist = calculateDynamicInstrumentTimeframeSL(sig.instrumentId, sig.symbol, tf, mPrice);
+  const dailyATR = liveATR && liveATR > 0 ? liveATR : (sig.atrDaily && sig.atrDaily > 0 ? sig.atrDaily : 0);
+  // Real ATR measured on candles (daily ATR rescaled to the signal timeframe).
+  // The fixed per-instrument distance table is only a last-resort fallback when no ATR is available.
+  const tfATR =
+    dailyATR > 0
+      ? getTimeframeATR(dailyATR, tf, mPrice)
+      : sig.atr && sig.atr > 0
+      ? Number(sig.atr)
+      : Number((tableSLDist / 1.2).toFixed(decimals));
+  const baseATR = dailyATR > 0 ? dailyATR : Number((tfATR * 3.5).toFixed(decimals));
 
   const isScalp = tf === '1m' || tf === '5m' || tf === '15m';
 
@@ -6052,20 +6276,27 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
     }
   }
 
-  // Exact dynamic SL distance based on timeframe
-  const atrSLDist = dynamicSLDist;
+  // Stop Loss: real ATR distance adjusted to market structure, hard-capped at 1.6x ATR
+  const { stopDistance: atrSLDist, atrMultiplier: slATRMult } = resolveAtrStopDistance(
+    entry,
+    isBuy,
+    sig.keyLevels,
+    tfATR,
+    decimals
+  );
+  const finalSLDist = atrSLDist > 0 ? atrSLDist : tableSLDist;
 
-  // Determine Stop Loss: STRICTLY calculated from Entry Price and timeframe-calibrated dynamic distance
-  const sl = Number((isBuy ? entry - atrSLDist : entry + atrSLDist).toFixed(decimals));
+  // Determine Stop Loss: strictly calculated from Entry Price and the ATR/structure distance
+  const sl = Number((isBuy ? entry - finalSLDist : entry + finalSLDist).toFixed(decimals));
 
   // Actual Risk Distance (pts)
-  const actualRisk = atrSLDist;
-  const slATRMult = 1.2;
+  const actualRisk = finalSLDist;
 
   // Calibrated Risk:Reward Ratios per Target
-  // Scalp (1m, 5m, 15m): TP1 = 1:1.5, TP2 = 1:2.2, TP3 = 1:3.0
-  // Swing (1h, 4h, 1D):  TP1 = 1:1.5, TP2 = 1:2.5, TP3 = 1:3.5
-  const tp1R = 1.5;
+  // TP1 = 1.2R and is a full close (no 70/30 scale-out, no break-even runner).
+  // Scalp (1m, 5m, 15m): TP2 = 1:2.2, TP3 = 1:3.0
+  // Swing (1h, 4h, 1D):  TP2 = 1:2.5, TP3 = 1:3.5
+  const tp1R = 1.2;
   const tp2R = isScalp ? 2.2 : 2.5;
   const tp3R = isScalp ? 3.0 : 3.5;
 
@@ -6113,12 +6344,12 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
     targetPrice1: Number(tp1.toFixed(decimals)),
     targetPrice2: Number(tp2.toFixed(decimals)),
     targetPrice3: Number(tp3.toFixed(decimals)),
-    riskRewardRatio: `1:${tp2R}`,
+    riskRewardRatio: `1:${tp1R}`,
     outcomeStatus: initialOutcomeStatus,
     firstHitMilestone: initialFirstHit,
     atr: tfATR,
     atrDaily: Number(baseATR.toFixed(decimals)),
-    atrMultiplierSL: slATRMult,
+    atrMultiplierSL: slATRMult || 1.6,
   };
 
   if (!updated.orderFlow) {
@@ -6134,7 +6365,7 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
   };
 
   if (updated.indicators) {
-    updated.indicators.volatility = `ATR Dinamic (${tf}): $${tfATR} | SL: ${slATRMult}x ATR ($${atrSLDist} pts) | TP1: 1:${tp1R} | TP2: 1:${tp2R} | TP3: 1:${tp3R}`;
+    updated.indicators.volatility = `ATR Real (${tf}): $${tfATR} | SL: ${slATRMult || 1.6}x ATR ($${finalSLDist} pts) | TP1: 1:${tp1R} (închidere integrală) | TP2: 1:${tp2R} | TP3: 1:${tp3R}`;
   }
 
   return updated;
@@ -6289,10 +6520,10 @@ REAL-TIME LIVE MARKET DATA:
 
 DYNAMIC ATR VOLATILITY MANDATE FOR STOP LOSS & TAKE PROFITS:
 Anchor Stop Loss and Take Profit levels directly to live market volatility (Timeframe ATR = $${currentTfATR} pts, decimal precision: ${decimals}):
-- Stop Loss (SL): Set at 1.2x - 1.5x ATR distance from Entry ($${(currentTfATR * 1.3).toFixed(decimals)} pts)
-- Take Profit 1 (TP1): Set at ~1.8x ATR distance ($${(currentTfATR * 1.8).toFixed(decimals)} pts)
-- Take Profit 2 (TP2): Set at ~3.2x ATR distance ($${(currentTfATR * 3.2).toFixed(decimals)} pts)
-- Take Profit 3 (TP3): Set at ~5.0x ATR distance ($${(currentTfATR * 5.0).toFixed(decimals)} pts)
+- Stop Loss (SL): 1.6x ATR from Entry ($${(currentTfATR * 1.6).toFixed(decimals)} pts). You may widen it to sit just beyond the nearest key support/resistance, but it must NEVER be wider than 1.6x ATR.
+- Take Profit 1 (TP1): 1.2R from Entry ($${(currentTfATR * 1.92).toFixed(decimals)} pts). TP1 is a FULL CLOSE of the whole position (no partial scale-out, no break-even runner).
+- Take Profit 2 (TP2): 2.5R from Entry ($${(currentTfATR * 4.0).toFixed(decimals)} pts)
+- Take Profit 3 (TP3): 3.5R from Entry ($${(currentTfATR * 5.6).toFixed(decimals)} pts)
 
 KEY ZONES & ORDER EXECUTION TYPE MANDATE (CRITICAL):
 The current live market price is EXACTLY $${quote.price}.
@@ -6341,7 +6572,7 @@ Generate valid JSON output:
   "targetPrice1": number,
   "targetPrice2": number,
   "targetPrice3": number,
-  "riskRewardRatio": "1:2.5",
+  "riskRewardRatio": "1:1.2",
   "confidencePercent": number between 66 and 96 calculated dynamically based on RSI, MACD, and EMA alignment,
   "summaryRo": "Rezumat executiv în limba română de 1-2 propoziții concise precizând prețul de piață ($${quote.price}) și tipul de ordin.",
   "summaryEn": "1-2 sentence concise executive summary in English with live market price ($${quote.price}) and execution type.",
@@ -6430,10 +6661,10 @@ Generate valid JSON output:
           entryRangeMin: parsedData.entryRangeMin || Number((entryPrice * 0.999).toFixed(decimals)),
           entryRangeMax: parsedData.entryRangeMax || Number((entryPrice * 1.001).toFixed(decimals)),
           stopLoss: parsedData.stopLoss || Number((signalType.includes('BUY') ? entryPrice - slDist : entryPrice + slDist).toFixed(decimals)),
-          targetPrice1: parsedData.targetPrice1 || Number((signalType.includes('BUY') ? entryPrice + slDist * 1.5 : entryPrice - slDist * 1.5).toFixed(decimals)),
+          targetPrice1: parsedData.targetPrice1 || Number((signalType.includes('BUY') ? entryPrice + slDist * 1.2 : entryPrice - slDist * 1.2).toFixed(decimals)),
           targetPrice2: parsedData.targetPrice2 || Number((signalType.includes('BUY') ? entryPrice + slDist * 2.5 : entryPrice - slDist * 2.5).toFixed(decimals)),
           targetPrice3: parsedData.targetPrice3 || Number((signalType.includes('BUY') ? entryPrice + slDist * 3.5 : entryPrice - slDist * 3.5).toFixed(decimals)),
-          riskRewardRatio: parsedData.riskRewardRatio || '1:2.5',
+          riskRewardRatio: parsedData.riskRewardRatio || '1:1.2',
           confidencePercent: (parsedData.confidencePercent && parsedData.confidencePercent >= 60 && parsedData.confidencePercent <= 98)
             ? parsedData.confidencePercent
             : calculateDynamicConfidenceScore(quote, signalType, timeframe),
@@ -6765,7 +6996,7 @@ Generate valid JSON output:
           entryRangeMin: parsedData.entryRangeMin || Number((entryPrice * 0.999).toFixed(decimals)),
           entryRangeMax: parsedData.entryRangeMax || Number((entryPrice * 1.001).toFixed(decimals)),
           stopLoss: parsedData.stopLoss || Number((signalType.includes('BUY') ? entryPrice - slDist : entryPrice + slDist).toFixed(decimals)),
-          targetPrice1: parsedData.targetPrice1 || Number((signalType.includes('BUY') ? entryPrice + slDist * 1.5 : entryPrice - slDist * 1.5).toFixed(decimals)),
+          targetPrice1: parsedData.targetPrice1 || Number((signalType.includes('BUY') ? entryPrice + slDist * 1.2 : entryPrice - slDist * 1.2).toFixed(decimals)),
           targetPrice2: parsedData.targetPrice2 || Number((signalType.includes('BUY') ? entryPrice + slDist * 2.5 : entryPrice - slDist * 2.5).toFixed(decimals)),
           targetPrice3: parsedData.targetPrice3 || Number((signalType.includes('BUY') ? entryPrice + slDist * 3.5 : entryPrice - slDist * 3.5).toFixed(decimals)),
           riskRewardRatio: parsedData.riskRewardRatio || rrTarget,
@@ -6995,7 +7226,7 @@ function buildDeterministicSignal(
   const isBuy = executionType.includes('BUY');
   const slDist = calculateDynamicInstrumentTimeframeSL(instrumentId, quote.symbol, timeframe, quote.price);
   const sl = Number((isBuy ? entry - slDist : entry + slDist).toFixed(decimals));
-  const tp1 = Number((isBuy ? entry + slDist * 1.5 : entry - slDist * 1.5).toFixed(decimals));
+  const tp1 = Number((isBuy ? entry + slDist * 1.2 : entry - slDist * 1.2).toFixed(decimals));
   const tp2 = Number((isBuy ? entry + slDist * 2.2 : entry - slDist * 2.2).toFixed(decimals));
   const tp3 = Number((isBuy ? entry + slDist * 3.0 : entry - slDist * 3.0).toFixed(decimals));
 
@@ -7050,7 +7281,7 @@ function buildDeterministicSignal(
     targetPrice1: tp1,
     targetPrice2: tp2,
     targetPrice3: tp3,
-    riskRewardRatio: '1:2.5',
+    riskRewardRatio: '1:1.2',
     confidencePercent: calculateDynamicConfidenceScore(quote, action, timeframe),
     status: 'ACTIVE' as const,
     outcomeStatus: 'PENDING' as const,
@@ -8151,7 +8382,9 @@ app.post('/api/mt5/signals/sync', async (req, res) => {
             pnl: existing.pnl !== undefined ? existing.pnl : s.pnl,
             realizedProfit: existing.realizedProfit !== undefined ? existing.realizedProfit : s.realizedProfit,
             currentMarketPrice: (existing.currentMarketPrice && existing.currentMarketPrice > 0) ? existing.currentMarketPrice : s.currentMarketPrice,
-            status: (existing.status === 'RUNNING' || existing.status === 'CLOSED') ? existing.status : (s.status || existing.status),
+            status: (existing.status === 'CLOSED' || s.status === 'CLOSED')
+              ? 'CLOSED'
+              : (existing.status === 'RUNNING' ? 'RUNNING' : (s.status || existing.status)),
             outcomeStatus: (existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus),
             placedAccounts: { ...(s.placedAccounts || {}), ...(existing.placedAccounts || {}) },
           });
@@ -8296,6 +8529,17 @@ app.post('/api/mt5/account', async (req, res) => {
               sig.currentMarketPrice = Number(pos.currentPrice);
               sChanged = true;
             }
+            // MFE/MAE excursion log, fed by the broker's live position price
+            if (pos.currentPrice && Number(pos.currentPrice) > 0 && !isFinalSignalOutcome(sig.outcomeStatus)) {
+              const excursion = calculateSignalExcursion(sig, Number(pos.currentPrice));
+              if (excursion) {
+                if (sig.mfeR !== excursion.mfeR || sig.maeR !== excursion.maeR) sChanged = true;
+                sig.mfePrice = excursion.mfePrice;
+                sig.maePrice = excursion.maePrice;
+                sig.mfeR = excursion.mfeR;
+                sig.maeR = excursion.maeR;
+              }
+            }
             if (sig.status !== 'RUNNING') {
               sig.status = 'RUNNING';
               sChanged = true;
@@ -8355,6 +8599,17 @@ app.post('/api/mt5/account', async (req, res) => {
             if (pos.currentPrice && Number(pos.currentPrice) > 0 && sig.currentMarketPrice !== Number(pos.currentPrice)) {
               sig.currentMarketPrice = Number(pos.currentPrice);
               sChanged = true;
+            }
+            // MFE/MAE excursion log, fed by the broker's live position price
+            if (pos.currentPrice && Number(pos.currentPrice) > 0 && !isFinalSignalOutcome(sig.outcomeStatus)) {
+              const excursion = calculateSignalExcursion(sig, Number(pos.currentPrice));
+              if (excursion) {
+                if (sig.mfeR !== excursion.mfeR || sig.maeR !== excursion.maeR) sChanged = true;
+                sig.mfePrice = excursion.mfePrice;
+                sig.maePrice = excursion.maePrice;
+                sig.mfeR = excursion.mfeR;
+                sig.maeR = excursion.maeR;
+              }
             }
             if (sig.status !== 'RUNNING') {
               sig.status = 'RUNNING';
@@ -8481,7 +8736,7 @@ app.post('/api/mt5/account', async (req, res) => {
                     executionType: s.executionType || (isBuy ? 'BUY MARKET' : 'SELL MARKET'),
                     entryPrice: s.entryPrice,
                     stopLoss: s.stopLoss,
-                    takeProfit: s.targetPrice3 || s.targetPrice2 || s.targetPrice1,
+                    takeProfit: s.targetPrice1 || s.targetPrice2 || s.targetPrice3,
                     exitPrice: s.exitPrice || s.entryPrice,
                     rrAchieved: s.pnl > 0 ? 2.0 : (s.pnl < 0 ? -1.0 : 0),
                     pnl: s.pnl,
@@ -8783,7 +9038,7 @@ app.post('/api/mt5/update', async (req, res) => {
               }
             } else if (roundedPnl !== 0) {
               target.liveProfit = roundedPnl;
-              if (milestone === 'TP1_BREAK_EVEN' || milestone === 'TP2') {
+              if (milestone === 'TP1_BREAK_EVEN' || milestone === 'TP2' || milestone === 'TP1_FULL_CLOSE') {
                 target.realizedProfit = roundedPnl;
               }
               didChange = true;
@@ -8807,9 +9062,15 @@ app.post('/api/mt5/update', async (req, res) => {
           } else if (milestone === 'TP2' || outcomeStatus === 'TP2_HIT' || target.firstHitMilestone === 'TP2') {
             effOutcome = 'TP2_HIT';
             target.firstHitMilestone = target.firstHitMilestone || 'TP2';
-          } else if (milestone === 'TP1_BREAK_EVEN' || milestone === 'TP1' || outcomeStatus === 'TP1_HIT' || target.firstHitMilestone === 'TP1') {
+          } else if (milestone === 'TP1_BREAK_EVEN' || milestone === 'TP1' || milestone === 'TP1_FULL_CLOSE' || outcomeStatus === 'TP1_HIT' || target.firstHitMilestone === 'TP1') {
             effOutcome = 'TP1_HIT';
             target.firstHitMilestone = target.firstHitMilestone || 'TP1';
+            // TP1 closes the whole position at 1.2R: the trade is finished, not an active runner
+            if (milestone === 'TP1_FULL_CLOSE' && target.status !== 'CLOSED') {
+              target.status = 'CLOSED';
+              target.closedAt = target.closedAt || new Date().toISOString();
+              didChange = true;
+            }
           } else if (isTradeCancel) {
             effOutcome = 'CANCELLED';
           } else if (isTradeManualClose) {
@@ -8942,7 +9203,7 @@ app.post('/api/mt5/update', async (req, res) => {
                 executionType: target.executionType || (isBuy ? 'BUY MARKET' : 'SELL MARKET'),
                 entryPrice: target.entryPrice,
                 stopLoss: target.stopLoss,
-                takeProfit: target.targetPrice3 || target.targetPrice2 || target.targetPrice1,
+                takeProfit: target.targetPrice1 || target.targetPrice2 || target.targetPrice3,
                 exitPrice: target.exitPrice || target.entryPrice,
                 rrAchieved: calculatedRr,
                 pnl: target.pnl || 0,
@@ -9324,7 +9585,9 @@ app.post(['/api/ninjatrader/signals/sync', '/api/nt8/signals/sync'], async (req,
             pnl: existing.pnl !== undefined ? existing.pnl : s.pnl,
             realizedProfit: existing.realizedProfit !== undefined ? existing.realizedProfit : s.realizedProfit,
             currentMarketPrice: (existing.currentMarketPrice && existing.currentMarketPrice > 0) ? existing.currentMarketPrice : s.currentMarketPrice,
-            status: (existing.status === 'RUNNING' || existing.status === 'CLOSED') ? existing.status : (s.status || existing.status),
+            status: (existing.status === 'CLOSED' || s.status === 'CLOSED')
+              ? 'CLOSED'
+              : (existing.status === 'RUNNING' ? 'RUNNING' : (s.status || existing.status)),
             outcomeStatus: (existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus),
             placedAccounts: { ...(s.placedAccounts || {}), ...(existing.placedAccounts || {}) },
           });
@@ -9705,7 +9968,7 @@ app.post(['/api/ninjatrader/update', '/api/nt8/update'], async (req, res) => {
                 executionType: target.executionType || (isBuy ? 'BUY MARKET' : 'SELL MARKET'),
                 entryPrice: target.entryPrice,
                 stopLoss: target.stopLoss,
-                takeProfit: target.targetPrice3 || target.targetPrice2 || target.targetPrice1,
+                takeProfit: target.targetPrice1 || target.targetPrice2 || target.targetPrice3,
                 exitPrice: target.exitPrice || target.entryPrice,
                 rrAchieved: target.pnl !== undefined && target.pnl > 0 ? 2.0 : (target.pnl !== undefined && target.pnl < 0 ? -1.0 : 0),
                 pnl: target.pnl,
@@ -9832,7 +10095,7 @@ app.post('/api/signals/update-pnl', async (req, res) => {
         executionType: targetSig.executionType || (isBuy ? 'BUY MARKET' : 'SELL MARKET'),
         entryPrice: targetSig.entryPrice,
         stopLoss: targetSig.stopLoss,
-        takeProfit: targetSig.targetPrice3 || targetSig.targetPrice2 || targetSig.targetPrice1,
+        takeProfit: targetSig.targetPrice1 || targetSig.targetPrice2 || targetSig.targetPrice3,
         exitPrice: exitPrice !== undefined ? Number(exitPrice) : (targetSig.exitPrice || targetSig.entryPrice),
         rrAchieved: pnlNum !== undefined && pnlNum > 0 ? 2.0 : (pnlNum !== undefined && pnlNum < 0 ? -1.0 : 0),
         pnl: pnlNum,
@@ -9912,7 +10175,7 @@ async function startServer() {
 
   marketWsServer.on('connection', async (ws) => {
     try {
-      const data = await getRealLiveMarketData(DEFAULT_LSE_KEY, false);
+      const data = await getRealLiveMarketData(DEFAULT_LSE_KEY || undefined, false);
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({
           type: 'QUOTES_UPDATE',

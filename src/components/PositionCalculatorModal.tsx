@@ -268,7 +268,7 @@ export const PositionCalculatorModal: React.FC<PositionCalculatorModalProps> = (
 
           <div className="pt-2 border-t border-white/10 space-y-1 text-xs">
             <div className="flex justify-between items-center">
-              <span className="text-slate-400 font-sans">{lang === 'ro' ? 'Profit la TP1' : 'Profit at TP1'} (1:1.5) [{calculation.tp1Price}]:</span>
+              <span className="text-slate-400 font-sans">{lang === 'ro' ? 'Profit la TP1' : 'Profit at TP1'} (1:1.2) [{calculation.tp1Price}]:</span>
               <span className="font-bold text-emerald-400">+${calculation.tp1Profit.toFixed(2)}</span>
             </div>
             <div className="flex justify-between items-center">

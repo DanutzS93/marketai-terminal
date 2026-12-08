@@ -381,6 +381,62 @@ export function getTimeframeATR(baseDailyATR?: number, timeframe?: string, curre
   return Number((rawATR * tfFactor).toFixed(decimals));
 }
 
+// Stop Loss calibrated on the real (measured) ATR of the signal timeframe.
+// The stop sits just beyond the nearest structural level when that level is inside the ATR band,
+// but it can never be wider than 1.6x ATR (prevents oversized stops on the fixed distance table).
+export const ATR_STOP_MULTIPLIER = 1.6;
+const ATR_STOP_MIN_MULTIPLIER = 1.2;
+const ATR_STRUCTURE_BUFFER_MULTIPLIER = 0.15;
+
+export function calculateStructuralStopDistance(
+  entryPrice: number,
+  isBuy: boolean,
+  keyLevels: { support?: number[]; resistance?: number[] } | undefined,
+  atr: number
+): number {
+  if (!entryPrice || entryPrice <= 0 || !atr || atr <= 0 || !keyLevels) return 0;
+  const buffer = atr * ATR_STRUCTURE_BUFFER_MULTIPLIER;
+
+  if (isBuy) {
+    const supports = (keyLevels.support || []).filter((lvl) => typeof lvl === 'number' && lvl > 0 && lvl < entryPrice);
+    if (supports.length === 0) return 0;
+    const nearestSupport = Math.max(...supports);
+    const dist = entryPrice - nearestSupport + buffer;
+    return dist > 0 ? Number(dist.toFixed(6)) : 0;
+  }
+
+  const resistances = (keyLevels.resistance || []).filter((lvl) => typeof lvl === 'number' && lvl > entryPrice);
+  if (resistances.length === 0) return 0;
+  const nearestResistance = Math.min(...resistances);
+  const dist = nearestResistance - entryPrice + buffer;
+  return dist > 0 ? Number(dist.toFixed(6)) : 0;
+}
+
+/**
+ * Resolves the final stop distance from the real timeframe ATR plus market structure.
+ * Default = 1.6x ATR; when a structural level sits between 1.2x and 1.6x ATR the stop is placed just beyond it.
+ */
+export function resolveAtrStopDistance(
+  entryPrice: number,
+  isBuy: boolean,
+  keyLevels: { support?: number[]; resistance?: number[] } | undefined,
+  timeframeAtr: number,
+  decimals = 2
+): { stopDistance: number; atrMultiplier: number } {
+  if (!timeframeAtr || timeframeAtr <= 0) return { stopDistance: 0, atrMultiplier: 0 };
+
+  const maxDistance = timeframeAtr * ATR_STOP_MULTIPLIER;
+  const minDistance = timeframeAtr * ATR_STOP_MIN_MULTIPLIER;
+  const structural = calculateStructuralStopDistance(entryPrice, isBuy, keyLevels, timeframeAtr);
+  const target = structural > 0 ? Math.min(Math.max(structural, minDistance), maxDistance) : maxDistance;
+  const stopDistance = Number(target.toFixed(decimals));
+
+  return {
+    stopDistance,
+    atrMultiplier: stopDistance > 0 ? Number((stopDistance / timeframeAtr).toFixed(2)) : 0,
+  };
+}
+
 export function calculateDynamicInstrumentTimeframeSL(
   instrumentId?: string,
   symbol?: string,
@@ -502,9 +558,17 @@ export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?:
 
   // DYNAMIC ATR CALCULATIONS FOR VOLATILITY-BASED STOP LOSS & TAKE PROFITS
   const tf = (sig.timeframe as string) || '15m';
-  const dynamicSLDist = calculateDynamicInstrumentTimeframeSL(sig.instrumentId, sig.symbol, tf, mPrice);
-  const tfATR = Number((dynamicSLDist / 1.2).toFixed(decimals));
-  const baseATR = liveATR || sig.atrDaily || sig.atr || Number((dynamicSLDist * 3.5).toFixed(decimals));
+  const tableSLDist = calculateDynamicInstrumentTimeframeSL(sig.instrumentId, sig.symbol, tf, mPrice);
+  const dailyATR = liveATR && liveATR > 0 ? liveATR : (sig.atrDaily && sig.atrDaily > 0 ? sig.atrDaily : 0);
+  // Real ATR measured on candles (daily ATR rescaled to the signal timeframe).
+  // The fixed per-instrument distance table is only a last-resort fallback when no ATR is available.
+  const tfATR =
+    dailyATR > 0
+      ? getTimeframeATR(dailyATR, tf, mPrice)
+      : sig.atr && sig.atr > 0
+      ? Number(sig.atr)
+      : Number((tableSLDist / 1.2).toFixed(decimals));
+  const baseATR = dailyATR > 0 ? dailyATR : Number((tfATR * 3.5).toFixed(decimals));
 
   const isScalp = tf === '1m' || tf === '5m' || tf === '15m';
 
@@ -535,20 +599,27 @@ export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?:
     }
   }
 
-  // Exact dynamic SL distance based on timeframe
-  const atrSLDist = dynamicSLDist;
+  // Stop Loss: real ATR distance adjusted to market structure, hard-capped at 1.6x ATR
+  const { stopDistance: atrSLDist, atrMultiplier: slATRMult } = resolveAtrStopDistance(
+    entry,
+    isBuy,
+    sig.keyLevels as any,
+    tfATR,
+    decimals
+  );
+  const finalSLDist = atrSLDist > 0 ? atrSLDist : tableSLDist;
 
-  // Determine Stop Loss: STRICTLY calculated from Entry Price and timeframe-calibrated dynamic distance
-  const sl = Number((isBuy ? entry - atrSLDist : entry + atrSLDist).toFixed(decimals));
+  // Determine Stop Loss: strictly calculated from Entry Price and the ATR/structure distance
+  const sl = Number((isBuy ? entry - finalSLDist : entry + finalSLDist).toFixed(decimals));
 
   // Actual Risk Distance (pts)
-  const actualRisk = atrSLDist;
-  const slATRMult = 1.2;
+  const actualRisk = finalSLDist;
 
   // Calibrated Risk:Reward Ratios per Target
-  // Scalp (1m, 5m, 15m): TP1 = 1:1.5, TP2 = 1:2.2, TP3 = 1:3.0
-  // Swing (1h, 4h, 1D):  TP1 = 1:1.5, TP2 = 1:2.5, TP3 = 1:3.5
-  const tp1R = 1.5;
+  // TP1 = 1.2R and is a full close (no 70/30 scale-out, no break-even runner).
+  // Scalp (1m, 5m, 15m): TP2 = 1:2.2, TP3 = 1:3.0
+  // Swing (1h, 4h, 1D):  TP2 = 1:2.5, TP3 = 1:3.5
+  const tp1R = 1.2;
   const tp2R = isScalp ? 2.2 : 2.5;
   const tp3R = isScalp ? 3.0 : 3.5;
 
@@ -594,16 +665,16 @@ export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?:
     targetPrice1: Number(tp1.toFixed(decimals)),
     targetPrice2: Number(tp2.toFixed(decimals)),
     targetPrice3: Number(tp3.toFixed(decimals)),
-    riskRewardRatio: `1:${tp2R}`,
+    riskRewardRatio: `1:${tp1R}`,
     outcomeStatus: initialOutcomeStatus,
     firstHitMilestone: initialFirstHit,
     atr: tfATR,
     atrDaily: Number(baseATR.toFixed(decimals)),
-    atrMultiplierSL: slATRMult,
+    atrMultiplierSL: slATRMult || ATR_STOP_MULTIPLIER,
   };
 
   if (updated.indicators) {
-    updated.indicators.volatility = `ATR Dinamic (${tf}): $${tfATR} | SL: ${slATRMult}x ATR ($${atrSLDist} pts) | TP1: 1:${tp1R} | TP2: 1:${tp2R} | TP3: 1:${tp3R}`;
+    updated.indicators.volatility = `ATR Real (${tf}): $${tfATR} | SL: ${slATRMult || ATR_STOP_MULTIPLIER}x ATR ($${finalSLDist} pts) | TP1: 1:${tp1R} (închidere integrală) | TP2: 1:${tp2R} | TP3: 1:${tp3R}`;
   }
 
   return updated;
@@ -852,10 +923,7 @@ export function symbolsMatch(instrumentId: string, signalSymbol: string, brokerS
   return false;
 }
 
-export function evaluateSignalOutcome(
-  rawSig: TradingSignal,
-  livePrice: number
-): {
+export interface SignalOutcomeEvaluation {
   outcomeStatus: NonNullable<TradingSignal['outcomeStatus']>;
   firstHitMilestone: NonNullable<TradingSignal['firstHitMilestone']>;
   isEntryTriggered?: boolean;
@@ -863,7 +931,60 @@ export function evaluateSignalOutcome(
   isBeHitAfterTp2?: boolean;
   cancelReasonRo?: string;
   cancelReasonEn?: string;
-} {
+  status?: TradingSignal['status'];
+  mfePrice?: number;
+  maePrice?: number;
+  mfeR?: number;
+  maeR?: number;
+}
+
+/**
+ * Maximum Favorable / Adverse Excursion of a running trade, in price and in R multiples.
+ * Pure math on the current price: monotonic, so previous values are always preserved.
+ * Callers decide whether the trade is still running (see evaluateSignalOutcome).
+ */
+export function calculateSignalExcursion(
+  sig: Pick<TradingSignal, 'entryPrice' | 'stopLoss' | 'type' | 'executionType' | 'mfePrice' | 'maePrice' | 'mfeR' | 'maeR'>,
+  livePrice: number
+): { mfePrice: number; maePrice: number; mfeR: number; maeR: number } | null {
+  if (!sig || !livePrice || livePrice <= 0) return null;
+
+  const entry = Number(sig.entryPrice);
+  const stop = Number(sig.stopLoss);
+  if (!entry || entry <= 0 || !stop || stop <= 0) return null;
+
+  const riskDist = Math.abs(entry - stop);
+  if (!riskDist || riskDist <= 0) return null;
+
+  const typeStr = String(sig.type || sig.executionType || '').toUpperCase();
+  const isBuy = typeStr.includes('BUY');
+  const moveR = (isBuy ? livePrice - entry : entry - livePrice) / riskDist;
+
+  // Baseline is the entry itself: an excursion only exists once price moves away from it.
+  const prevMfeR = typeof sig.mfeR === 'number' ? sig.mfeR : 0;
+  const prevMaeR = typeof sig.maeR === 'number' ? sig.maeR : 0;
+  const prevMfePrice = typeof sig.mfePrice === 'number' && sig.mfePrice > 0 ? sig.mfePrice : entry;
+  const prevMaePrice = typeof sig.maePrice === 'number' && sig.maePrice > 0 ? sig.maePrice : entry;
+
+  const nextMfePrice = isBuy
+    ? (prevMfePrice > 0 ? Math.max(prevMfePrice, livePrice) : livePrice)
+    : (prevMfePrice > 0 ? Math.min(prevMfePrice, livePrice) : livePrice);
+  const nextMaePrice = isBuy
+    ? (prevMaePrice > 0 ? Math.min(prevMaePrice, livePrice) : livePrice)
+    : (prevMaePrice > 0 ? Math.max(prevMaePrice, livePrice) : livePrice);
+
+  return {
+    mfePrice: nextMfePrice,
+    maePrice: nextMaePrice,
+    mfeR: Math.round(Math.max(prevMfeR, moveR) * 100) / 100,
+    maeR: Math.round(Math.min(prevMaeR, moveR) * 100) / 100,
+  };
+}
+
+function evaluateSignalOutcomeCore(
+  rawSig: TradingSignal,
+  livePrice: number
+): SignalOutcomeEvaluation {
   if (!livePrice || livePrice <= 0 || !rawSig) {
     return {
       outcomeStatus: (rawSig?.outcomeStatus as any) || 'PENDING',
@@ -879,13 +1000,15 @@ export function evaluateSignalOutcome(
   const sig = rawSig;
   const currentStatus = (sig.outcomeStatus as string) || 'PENDING';
 
-  // 1. Terminal states check (CANCELLED, TP3_HIT, SL_HIT, MANUAL_*, CLOSED can NEVER change back to PENDING/RUNNING)
+  // 1. Any final outcome or reached milestone is terminal: a legacy TP2_HIT/TP3_HIT must stay closed
+  // and can never be re-evaluated (or re-labelled) against the live price.
   const isExplicitManual = sig.isManualClose === true || sig.closedManually === true || currentStatus.startsWith('MANUAL_');
+  const isTp1Final = currentStatus === 'TP1_HIT' || (sig.firstHitMilestone === 'TP1' && (currentStatus === 'RUNNING' || currentStatus === 'ACTIVE'));
+  const isMilestoneFinal = ['TP1', 'TP2', 'TP3', 'SL', 'CANCELLED'].includes(sig.firstHitMilestone || '');
   const isTerminal =
-    currentStatus === 'CANCELLED' ||
-    currentStatus === 'TP3_HIT' ||
-    currentStatus === 'SL_HIT' ||
-    currentStatus.startsWith('MANUAL_') ||
+    isFinalSignalOutcome(currentStatus) ||
+    isTp1Final ||
+    isMilestoneFinal ||
     sig.status === 'CANCELLED' ||
     sig.status === 'CLOSED' ||
     sig.closedAt !== undefined;
@@ -893,7 +1016,16 @@ export function evaluateSignalOutcome(
   if (isTerminal) {
     let finalOutcome = currentStatus;
     if (finalOutcome === 'PENDING' || finalOutcome === 'RUNNING' || finalOutcome === 'CLOSED' || !finalOutcome) {
-      if (sig.status === 'CANCELLED') {
+      const milestone = sig.firstHitMilestone;
+      if (milestone === 'TP3' || milestone === 'TP2' || milestone === 'TP1') {
+        finalOutcome = `${milestone}_HIT`;
+      } else if (milestone === 'SL') {
+        finalOutcome = 'SL_HIT';
+      } else if (milestone === 'CANCELLED') {
+        finalOutcome = 'CANCELLED';
+      } else if (isTp1Final) {
+        finalOutcome = 'TP1_HIT';
+      } else if (sig.status === 'CANCELLED') {
         finalOutcome = 'CANCELLED';
       } else if (isExplicitManual) {
         const prof = sig.realizedProfit !== undefined ? sig.realizedProfit : sig.pnl;
@@ -906,10 +1038,20 @@ export function evaluateSignalOutcome(
         finalOutcome = (prof !== undefined && prof > 0) ? 'TP1_HIT' : ((prof !== undefined && prof < 0) ? 'SL_HIT' : 'CANCELLED');
       }
     }
+    const finalMilestone =
+      finalOutcome === 'TP1_HIT' ? (sig.firstHitMilestone || 'TP1')
+      : finalOutcome === 'TP2_HIT' ? 'TP2'
+      : finalOutcome === 'TP3_HIT' ? 'TP3'
+      : finalOutcome === 'SL_HIT' ? 'SL'
+      : finalOutcome === 'CANCELLED' ? 'CANCELLED'
+      : (sig.firstHitMilestone || (isExplicitManual ? 'MANUAL_CLOSE' : 'TP1'));
+
     return {
       outcomeStatus: finalOutcome as any,
-      firstHitMilestone: sig.firstHitMilestone || (finalOutcome === 'SL_HIT' ? 'SL' : finalOutcome === 'CANCELLED' ? 'CANCELLED' : (isExplicitManual ? 'MANUAL_CLOSE' : 'TP1')),
+      firstHitMilestone: finalMilestone as any,
       isEntryTriggered: sig.isEntryTriggered ?? (finalOutcome !== 'CANCELLED' && finalOutcome !== 'PENDING'),
+      // Any final outcome means the trade is closed and must not show up as active anymore.
+      status: finalOutcome === 'CANCELLED' ? 'CANCELLED' : 'CLOSED',
       isBeHitAfterTp1: sig.isBeHitAfterTp1,
       isBeHitAfterTp2: sig.isBeHitAfterTp2,
       cancelReasonRo: sig.cancelReasonRo,
@@ -934,27 +1076,6 @@ export function evaluateSignalOutcome(
     }
   }
 
-  // Terminal BE closures after TP1 or TP2
-  if (sig.isBeHitAfterTp2) {
-    return {
-      outcomeStatus: 'TP2_HIT',
-      firstHitMilestone: sig.firstHitMilestone || 'TP1',
-      isEntryTriggered: true,
-      isBeHitAfterTp1: true,
-      isBeHitAfterTp2: true,
-    };
-  }
-
-  if (sig.isBeHitAfterTp1 && currentStatus === 'TP1_HIT') {
-    return {
-      outcomeStatus: 'TP1_HIT',
-      firstHitMilestone: 'TP1',
-      isEntryTriggered: true,
-      isBeHitAfterTp1: true,
-      isBeHitAfterTp2: false,
-    };
-  }
-
   const isBuy = sig.type ? sig.type.includes('BUY') : true;
   const execType = sig.executionType || calculateExecutionType(sig.type, sig.entryPrice, sig.currentMarketPrice || sig.entryPrice);
   const execUpper = (execType || '').toUpperCase();
@@ -977,9 +1098,7 @@ export function evaluateSignalOutcome(
     (sig.status as string) === 'RUNNING' ||
     currentStatus === 'RUNNING' ||
     sig.firstHitMilestone === 'ENTRY' ||
-    sig.firstHitMilestone === 'TP1' ||
-    sig.firstHitMilestone === 'TP2' ||
-    sig.firstHitMilestone === 'TP3';
+    sig.firstHitMilestone === 'TP1';
 
   const isMt5Trade = Boolean(sig.mt5Placed || sig.accountSource === 'MT5' || (sig.placedAccounts && Object.keys(sig.placedAccounts).length > 0));
 
@@ -1002,84 +1121,9 @@ export function evaluateSignalOutcome(
 
   // Level touches at current live price (ONLY checked for triggered/active trades)
   const hitTP1 = isBuy ? livePrice >= sig.targetPrice1 : livePrice <= sig.targetPrice1;
-  const hitTP2 = isBuy ? livePrice >= sig.targetPrice2 : livePrice <= sig.targetPrice2;
-  const hitTP3 = isBuy ? livePrice >= sig.targetPrice3 : livePrice <= sig.targetPrice3;
   const hitSL = isBuy ? livePrice <= sig.stopLoss : livePrice >= sig.stopLoss;
-  const hitBE = isBuy ? livePrice <= sig.entryPrice : livePrice >= sig.entryPrice;
 
-  // 3. Handling signals already in TP2_HIT:
-  if (currentStatus === 'TP2_HIT') {
-    if (hitTP3) {
-      return {
-        outcomeStatus: 'TP3_HIT',
-        firstHitMilestone: sig.firstHitMilestone || 'TP1',
-        isEntryTriggered: true,
-        isBeHitAfterTp1: true,
-        isBeHitAfterTp2: false,
-      };
-    }
-
-    if (hitBE) {
-      return {
-        outcomeStatus: 'TP2_HIT',
-        firstHitMilestone: sig.firstHitMilestone || 'TP1',
-        isEntryTriggered: true,
-        isBeHitAfterTp1: true,
-        isBeHitAfterTp2: true,
-      };
-    }
-
-    return {
-      outcomeStatus: 'TP2_HIT',
-      firstHitMilestone: sig.firstHitMilestone || 'TP1',
-      isEntryTriggered: true,
-      isBeHitAfterTp1: false,
-      isBeHitAfterTp2: false,
-    };
-  }
-
-  // 4. Handling signals already in TP1_HIT:
-  if (currentStatus === 'TP1_HIT') {
-    if (hitTP3) {
-      return {
-        outcomeStatus: 'TP3_HIT',
-        firstHitMilestone: sig.firstHitMilestone || 'TP1',
-        isEntryTriggered: true,
-        isBeHitAfterTp1: false,
-        isBeHitAfterTp2: false,
-      };
-    }
-    if (hitTP2) {
-      return {
-        outcomeStatus: 'TP2_HIT',
-        firstHitMilestone: sig.firstHitMilestone || 'TP1',
-        isEntryTriggered: true,
-        isBeHitAfterTp1: false,
-        isBeHitAfterTp2: false,
-      };
-    }
-
-    // Check if price pulled back to Break-Even (entryPrice)
-    if (hitBE) {
-      return {
-        outcomeStatus: 'TP1_HIT',
-        firstHitMilestone: 'TP1',
-        isEntryTriggered: true,
-        isBeHitAfterTp1: true,
-        isBeHitAfterTp2: false,
-      };
-    }
-
-    return {
-      outcomeStatus: 'TP1_HIT',
-      firstHitMilestone: sig.firstHitMilestone || 'TP1',
-      isEntryTriggered: true,
-      isBeHitAfterTp1: false,
-      isBeHitAfterTp2: false,
-    };
-  }
-
-  // 5. Order IS triggered (Active trade) - evaluate milestones immediately
+  // Triggered trade: the stop loss has priority, then the single exit target (TP1).
   // Priority 1: Did price hit Stop Loss?
   if (hitSL) {
     return {
@@ -1091,34 +1135,15 @@ export function evaluateSignalOutcome(
     };
   }
 
-  // Priority 2: Targets
-  if (hitTP3) {
-    return {
-      outcomeStatus: 'TP3_HIT',
-      firstHitMilestone: 'TP3',
-      isEntryTriggered: true,
-      isBeHitAfterTp1: false,
-      isBeHitAfterTp2: false,
-    };
-  }
-
-  if (hitTP2) {
-    return {
-      outcomeStatus: 'TP2_HIT',
-      firstHitMilestone: 'TP2',
-      isEntryTriggered: true,
-      isBeHitAfterTp1: false,
-      isBeHitAfterTp2: false,
-    };
-  }
-
+  // Priority 2: TP1 is the exit (full close at 1.2R) and the final state -> the trade is CLOSED.
   if (hitTP1) {
     return {
       outcomeStatus: 'TP1_HIT',
       firstHitMilestone: 'TP1',
       isEntryTriggered: true,
+      status: 'CLOSED',
       isBeHitAfterTp1: false,
-      isBeHitAfterTp2: false,
+      isBeHitAfterTp2: sig.isBeHitAfterTp2,
     };
   }
 
@@ -1129,6 +1154,45 @@ export function evaluateSignalOutcome(
     isBeHitAfterTp1: false,
     isBeHitAfterTp2: false,
   };
+}
+
+const FINAL_OUTCOME_STATUSES = new Set([
+  'CANCELLED',
+  'TP1_HIT',
+  'TP2_HIT',
+  'TP3_HIT',
+  'SL_HIT',
+  'MANUAL_PROFIT',
+  'MANUAL_LOSS',
+  'MANUAL_BE',
+  'MANUAL_CLOSED',
+]);
+
+/** A signal whose outcome is already known: it must not be re-evaluated or excursion-logged anymore. */
+export function isFinalSignalOutcome(status?: string): boolean {
+  if (!status) return false;
+  return FINAL_OUTCOME_STATUSES.has(status) || status.startsWith('MANUAL_');
+}
+
+/**
+ * Evaluates the signal against the live price and keeps the MFE/MAE excursion log up to date
+ * for trades that are running during this evaluation (including the entry tick and the closing tick).
+ */
+export function evaluateSignalOutcome(rawSig: TradingSignal, livePrice: number): SignalOutcomeEvaluation {
+  const base = evaluateSignalOutcomeCore(rawSig, livePrice);
+  const isTradeLive =
+    !!rawSig &&
+    !isFinalSignalOutcome(String(rawSig.outcomeStatus || 'PENDING')) &&
+    rawSig.status !== 'CLOSED' &&
+    rawSig.status !== 'CANCELLED' &&
+    !rawSig.closedAt &&
+    (rawSig.isEntryTriggered === true || base.isEntryTriggered === true) &&
+    base.outcomeStatus !== 'PENDING';
+
+  if (!isTradeLive) return base;
+
+  const excursion = calculateSignalExcursion(rawSig, livePrice);
+  return excursion ? { ...base, ...excursion } : base;
 }
 
 /**
@@ -1266,8 +1330,9 @@ export function isSignalBreakeven(sig: Partial<TradingSignal>): boolean {
 export function isSignalClosed(sig: Partial<TradingSignal>): boolean {
   if (!sig || isSignalCancelled(sig)) return false;
   if (sig.status === 'CLOSED' || sig.closedAt !== undefined) return true;
+  if (isFinalSignalOutcome(sig.outcomeStatus as string)) return true;
   const eff = getEffectiveOutcomeStatus(sig);
-  if (['TP3_HIT', 'SL_HIT', 'MANUAL_PROFIT', 'MANUAL_LOSS', 'MANUAL_BE', 'MANUAL_CLOSED'].includes(eff)) return true;
+  if (isFinalSignalOutcome(eff)) return true;
   if (sig.isBeHitAfterTp1 || sig.isBeHitAfterTp2) return true;
   return false;
 }
@@ -2006,12 +2071,13 @@ export function calculateTradePnLMetrics(
     pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : -dollarRisk;
     statusLabel = isRo ? 'SL Atins' : 'SL Hit';
   } else if (status === 'TP1_HIT') {
+    // TP1 is a full close at 1.2R, so the achieved result is the full TP1 distance (no 70/30 scale-out)
     const tp1Dist = Math.abs(signal.targetPrice1 - signal.entryPrice);
     const rawTp1Rr = Math.max(0.5, Math.round((tp1Dist / riskDist) * 10) / 10);
     if (signal.isBeHitAfterTp1) {
-      rr = Math.round(rawTp1Rr * 0.7 * 100) / 100;
+      rr = Math.round(rawTp1Rr * 100) / 100;
       pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
-      statusLabel = isRo ? 'TP1 Securizat (BE)' : 'TP1 Secured (BE)';
+      statusLabel = isRo ? 'TP1 Închis Integral (1.2R)' : 'TP1 Full Close (1.2R)';
     } else {
       rr = rawTp1Rr;
       pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
@@ -2115,7 +2181,11 @@ export function reconcileSignalsWithJournal(
   // 1. Index existing signals (unless explicitly deleted by user via trash icon)
   for (const s of signals || []) {
     if (s && s.id && !deletedSet.has(s.id)) {
-      map.set(s.id, s);
+      // A legacy signal with a final outcome (e.g. TP2_HIT from the old 70/30 management)
+      // is a closed trade even if it was never given the CLOSED status.
+      map.set(s.id, isFinalSignalOutcome(s.outcomeStatus as string) && s.status !== 'CLOSED' && s.status !== 'CANCELLED'
+        ? { ...s, status: 'CLOSED' as const }
+        : s);
     }
   }
 

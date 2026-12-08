@@ -413,12 +413,12 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
                 <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
                   <strong className="text-xs font-bold text-emerald-300 uppercase tracking-wider block">
-                    {lang === 'ro' ? '🎯 TP1 Atins & BE Atins – Trade Închis' : '🎯 TP1 Hit & BE Hit – Trade Closed'}
+                    {lang === 'ro' ? '🎯 TP1 Atins – Închidere Integrală' : '🎯 TP1 Hit – Full Close'}
                   </strong>
                   <p className="text-xs text-emerald-200/90 leading-relaxed font-medium">
                     {lang === 'ro'
-                      ? `Odată cu atingerea TP1, s-au închis 70% din poziție cu profit. Prețul a revenit ulterior la nivelul de intrare ($${signal.entryPrice}), activând Break-Even (BE) pe restul de 30%. Poziție închisă pe plus.`
-                      : `70% of the position was closed for profit at TP1. Price subsequently retraced to entry level ($${signal.entryPrice}), triggering Break-Even (BE) on the remaining 30%. Trade closed in net profit.`}
+                      ? `Poziția a fost închisă integral la TP1 (1.2R). Nu se mai lasă runner pe Break-Even ($${signal.entryPrice}). Poziție închisă pe plus.`
+                      : `The position was fully closed at TP1 (1.2R). No break-even runner is left open at $${signal.entryPrice}. Trade closed in net profit.`}
                   </p>
                 </div>
               </div>
@@ -431,8 +431,8 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
                   </strong>
                   <p className="text-xs text-amber-200/90 leading-relaxed font-medium">
                     {lang === 'ro'
-                      ? `Odată ce trade-ul a atins TP1 ($${signal.targetPrice1}), se recomandă închiderea a 70% din poziție și mutarea Stop Loss-ului la Break-Even (BE = $${signal.entryPrice}).`
-                      : `Once the trade hits TP1 ($${signal.targetPrice1}), it is recommended to close 70% of position and move Stop Loss to Break-Even (BE = $${signal.entryPrice}).`}
+                      ? `Odată ce trade-ul a atins TP1 ($${signal.targetPrice1}), se închide integral poziția (1.2R). Nu se mai lasă runner pe Break-Even.`
+                      : `Once the trade hits TP1 ($${signal.targetPrice1}), the full position is closed (1.2R). No break-even runner is left open.`}
                   </p>
                 </div>
               </div>

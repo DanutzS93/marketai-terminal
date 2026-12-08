@@ -21,7 +21,7 @@ import { UsdHighImpactWarningModal, EconomicNewsEvent } from './components/UsdHi
 import { DailyMacroBriefingModal } from './components/DailyMacroBriefingModal';
 import { SessionProfitabilityBentoModule } from './components/SessionProfitabilityBentoModule';
 import { MarketQuote, TradingSignal, InstrumentId, TimeFrame, UserApiKeys, CustomSignalRule, UserProfile, TradeJournalEntry, DailyMacroBriefing } from './types';
-import { evaluateSignalOutcome, filter30DaySignals, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
+import { evaluateSignalOutcome, filter30DaySignals, isFinalSignalOutcome, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
 import { getMarketScheduleStatus, isSignalExpiredByMarketClose } from './utils/marketSchedule';
 import { INITIAL_SAMPLE_TRADES, isDemoOrSampleTrade, getLocalDateKey, formatTimeFromDate } from './utils/tradeJournalUtils';
 import { ShieldCheck, Info, Sparkles, BarChart2, Sliders, Newspaper, LayoutGrid, AlertTriangle } from 'lucide-react';
@@ -441,12 +441,11 @@ export default function App() {
                     srv.status === 'CANCELLED' ||
                     srv.closedAt !== undefined ||
                     (isConfirmedClosedInMt5 && (srv.status === 'CLOSED' || s.status === 'RUNNING')) ||
+                    isFinalSignalOutcome(s.outcomeStatus) ||
+                    isFinalSignalOutcome(srv.outcomeStatus) ||
                     (!isMt5OpenPos && !isMt5PendingOrder && (
                       (isExplicitManual && s.closedAt !== undefined) ||
-                      s.outcomeStatus === 'CANCELLED' ||
-                      s.outcomeStatus === 'TP3_HIT' ||
-                      s.outcomeStatus === 'SL_HIT' ||
-                      (typeof s.outcomeStatus === 'string' && s.outcomeStatus.startsWith('MANUAL_'))
+                      s.outcomeStatus === 'CANCELLED'
                     ));
 
                   const isPendingOrder = isMt5PendingOrder || ((!s.outcomeStatus || s.outcomeStatus === 'PENDING') && !s.isEntryTriggered && !isMt5OpenPos);
@@ -490,10 +489,8 @@ export default function App() {
                     srv.status === 'CLOSED' ||
                     srv.status === 'CANCELLED' ||
                     srv.realizedProfit !== undefined ||
-                    (typeof srv.outcomeStatus === 'string' && (
-                      srv.outcomeStatus.startsWith('MANUAL_') ||
-                      ['TP3_HIT', 'SL_HIT', 'CANCELLED'].includes(srv.outcomeStatus)
-                    ));
+                    isFinalSignalOutcome(srv.outcomeStatus) ||
+                    (typeof srv.outcomeStatus === 'string' && srv.outcomeStatus.startsWith('MANUAL_'));
 
                   const isCurrentMilestone = ['TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT', 'CANCELLED'].includes(s.outcomeStatus || '');
                   const isDowngradeToRunning = isCurrentMilestone && (newOutcome === 'RUNNING' || newOutcome === 'PENDING');
@@ -823,7 +820,9 @@ export default function App() {
   };
 
   const handleCopyInviteLink = () => {
-    const inviteUrl = `${window.location.origin}?invite=TRADING2026`;
+    // No universal invite code is embedded: the admin shares the platform link and sends an active
+    // code separately (codes are managed in Admin CRM and can be deactivated at any time).
+    const inviteUrl = window.location.origin;
     navigator.clipboard.writeText(inviteUrl);
     setInviteCopied(true);
     setTimeout(() => setInviteCopied(false), 2500);
@@ -1313,7 +1312,7 @@ export default function App() {
 
   const handleCloseAllTrades = async () => {
     const activeSigs = reconciledSignals.filter(
-      (s) => s.status !== 'CLOSED' && s.outcomeStatus !== 'CANCELLED' && s.outcomeStatus !== 'SL_HIT' && s.outcomeStatus !== 'TP3_HIT' && !s.closedAt
+      (s) => s.status !== 'CLOSED' && !s.closedAt && !isFinalSignalOutcome(s.outcomeStatus)
     );
     if (activeSigs.length === 0) return;
 
@@ -1756,10 +1755,7 @@ export default function App() {
           sig.status === 'CANCELLED' ||
           sig.closedAt !== undefined ||
           isConfirmedClosedInMt5 ||
-          sig.outcomeStatus === 'CANCELLED' ||
-          sig.outcomeStatus === 'TP3_HIT' ||
-          sig.outcomeStatus === 'SL_HIT' ||
-          (typeof sig.outcomeStatus === 'string' && sig.outcomeStatus.startsWith('MANUAL_')) ||
+          isFinalSignalOutcome(sig.outcomeStatus) ||
           ((sig.isManualClose === true || sig.closedManually === true) && sig.closedAt !== undefined);
 
         if (isClosedSignal) {
@@ -1815,6 +1811,12 @@ export default function App() {
         if (isNewlyCancelled) {
           newlyCancelledIds.push(sig.id);
         }
+
+        const excursionChanged =
+          (evalResult.mfeR !== undefined && evalResult.mfeR !== sig.mfeR) ||
+          (evalResult.maeR !== undefined && evalResult.maeR !== sig.maeR) ||
+          (evalResult.mfePrice !== undefined && evalResult.mfePrice !== sig.mfePrice) ||
+          (evalResult.maePrice !== undefined && evalResult.maePrice !== sig.maePrice);
 
         const statusOrMilestoneChanged =
           evalResult.outcomeStatus !== sig.outcomeStatus ||
@@ -1911,7 +1913,7 @@ export default function App() {
               generatedAt: sig.createdAt,
               entryDate: dKey,
               entryTime: timeStr,
-              closedAt: (evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? (sig.closedAt || new Date().toISOString()) : undefined,
+              closedAt: (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? (sig.closedAt || new Date().toISOString()) : undefined,
               createdAt: sig.createdAt,
             };
             milestoneJournalEntries.push(autoJEntry);
@@ -1919,21 +1921,38 @@ export default function App() {
 
           return {
             ...sig,
-            status: isNewlyCancelled ? 'CANCELLED' : sig.status,
+            status: evalResult.status || (isNewlyCancelled ? 'CANCELLED' : sig.status),
             currentMarketPrice: (liveQuote && liveQuote.price) || sig.currentMarketPrice,
             outcomeStatus: evalResult.outcomeStatus,
             firstHitMilestone: evalResult.firstHitMilestone,
             isEntryTriggered: evalResult.isEntryTriggered ?? sig.isEntryTriggered,
             isBeHitAfterTp1: evalResult.isBeHitAfterTp1 ?? sig.isBeHitAfterTp1,
             isBeHitAfterTp2: evalResult.isBeHitAfterTp2 ?? sig.isBeHitAfterTp2,
+            mfePrice: evalResult.mfePrice ?? sig.mfePrice,
+            maePrice: evalResult.maePrice ?? sig.maePrice,
+            mfeR: evalResult.mfeR ?? sig.mfeR,
+            maeR: evalResult.maeR ?? sig.maeR,
             cancelReasonRo: evalResult.cancelReasonRo || sig.cancelReasonRo,
             cancelReasonEn: evalResult.cancelReasonEn || sig.cancelReasonEn,
             exitPrice: milestoneExit,
             pnl: calculatedPnl,
-            realizedProfit: (evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? calculatedPnl : sig.realizedProfit,
-            closedAt: (evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? (sig.closedAt || new Date().toISOString()) : sig.closedAt,
+            realizedProfit: (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? calculatedPnl : sig.realizedProfit,
+            closedAt: (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? (sig.closedAt || new Date().toISOString()) : sig.closedAt,
           };
         }
+
+        // Only the MFE/MAE excursion log advanced on this tick (no milestone change)
+        if (excursionChanged) {
+          hasChanges = true;
+          return {
+            ...sig,
+            mfePrice: evalResult.mfePrice ?? sig.mfePrice,
+            maePrice: evalResult.maePrice ?? sig.maePrice,
+            mfeR: evalResult.mfeR ?? sig.mfeR,
+            maeR: evalResult.maeR ?? sig.maeR,
+          };
+        }
+
         return sig;
       });
 
@@ -2016,9 +2035,9 @@ export default function App() {
 
         const updated = prevSignals.map((sig) => {
           const isUnactivated = !sig.isEntryTriggered || sig.outcomeStatus === 'PENDING';
-          const isNotCancelled = sig.status !== 'CANCELLED' && sig.outcomeStatus !== 'CANCELLED' && sig.outcomeStatus !== 'SL_HIT' && sig.outcomeStatus !== 'TP3_HIT';
+          const isNotFinal = sig.status !== 'CANCELLED' && !isFinalSignalOutcome(sig.outcomeStatus);
 
-          if (isUnactivated && isNotCancelled && isSignalExpiredByMarketClose(sig.createdAt)) {
+          if (isUnactivated && isNotFinal && isSignalExpiredByMarketClose(sig.createdAt)) {
             hasChanges = true;
             newlyCancelledIds.push(sig.id);
             return {
