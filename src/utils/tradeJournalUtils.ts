@@ -142,7 +142,9 @@ export function calculateSignalAchievedRR(
           ? currentPrice - signal.entryPrice
           : signal.entryPrice - currentPrice;
         const rawRr = unrealizedMove / riskDist;
-        const rr = Math.round(rawRr * 10) / 10;
+        // A position that just opened is not "in minus R" from a few spread ticks.
+        const rounded = Math.round(rawRr * 10) / 10;
+        const rr = Math.abs(rounded) < 0.1 ? 0 : rounded;
         return {
           rr,
           status: 'RUNNING',

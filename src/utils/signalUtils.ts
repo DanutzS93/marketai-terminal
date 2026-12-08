@@ -2049,7 +2049,16 @@ export function calculateTradePnLMetrics(
   } else if (hasBrokerRealizedPnl && (isClosed || ['TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT'].includes(status) || status.startsWith('MANUAL_'))) {
     const closedProfit = signal.realizedProfit !== undefined ? signal.realizedProfit : (signal.pnl as number);
     pnl = Math.round(closedProfit * 100) / 100;
-    rr = dollarRisk > 0 ? Math.round((pnl / dollarRisk) * 100) / 100 : 0;
+    // R:R is a price distance over the risk distance (same scale as the planned 1:1.2); the money
+    // PnL divided by the risk budget is only a fallback when no exit price is available.
+    const exitRef = Number(signal.exitPrice);
+    if (exitRef > 0 && signal.entryPrice > 0) {
+      const move = isBuy ? exitRef - signal.entryPrice : signal.entryPrice - exitRef;
+      rr = Math.round((move / riskDist) * 100) / 100;
+    } else {
+      rr = dollarRisk > 0 ? Math.round((pnl / dollarRisk) * 100) / 100 : 0;
+    }
+    if (Math.abs(rr) < 0.05) rr = 0;
     const realizedSuffix = isRo ? '[REALIZAT]' : '[REALIZED]';
     if (accountSource === 'MT5') {
       accountBadge = user?.mt5AccountNumber ? `MT5 #${user.mt5AccountNumber} ${realizedSuffix}` : (isRo ? 'MT5 REALIZAT' : 'MT5 REALIZED');
@@ -2128,7 +2137,13 @@ export function calculateTradePnLMetrics(
 
     if (liveProf !== undefined && typeof liveProf === 'number') {
       pnl = Math.round(liveProf * 100) / 100;
-      rr = dollarRisk > 0 ? Math.round((pnl / dollarRisk) * 100) / 100 : 0;
+      if (currentPrice > 0 && signal.entryPrice > 0) {
+        const move = isBuy ? currentPrice - signal.entryPrice : signal.entryPrice - currentPrice;
+        rr = Math.round((move / riskDist) * 100) / 100;
+      } else {
+        rr = dollarRisk > 0 ? Math.round((pnl / dollarRisk) * 100) / 100 : 0;
+      }
+      if (Math.abs(rr) < 0.05) rr = 0;
       statusLabel = pnl > 0 ? (isRo ? 'Profit Live (MT5)' : 'Live Profit (MT5)') : pnl < 0 ? (isRo ? 'Minus Live (MT5)' : 'Live Loss (MT5)') : (isRo ? 'Trade Activ (MT5)' : 'Active Trade (MT5)');
     } else if (currentPrice <= 0) {
       rr = 0;

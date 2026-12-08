@@ -8691,6 +8691,22 @@ app.post('/api/mt5/account', async (req, res) => {
   }
 });
 
+// Journal label for a broker-reported result. The text follows the realized PnL, so a TP that
+// actually closed with a loss is never written as "TP3 Max Hit (+$-0.98)".
+function buildMt5OutcomeLabel(outcome: string | undefined, pnl: number | undefined): string {
+  if (pnl !== undefined && pnl > 0) {
+    if (outcome === 'TP3_HIT') return `TP3 Max Hit (+$${pnl.toFixed(2)}) 💎`;
+    if (outcome === 'TP2_HIT') return `TP2 Hit (+$${pnl.toFixed(2)}) 🚀`;
+    if (outcome === 'TP1_HIT') return `TP1 Securizat (+$${pnl.toFixed(2)}) 🎯`;
+    return `MT5 Profit (+$${pnl.toFixed(2)})`;
+  }
+  if (pnl !== undefined && pnl < 0) {
+    if (outcome === 'SL_HIT') return `Stop Loss Hit (-$${Math.abs(pnl).toFixed(2)}) 🛑`;
+    return `MT5 Pierdere (-$${Math.abs(pnl).toFixed(2)})`;
+  }
+  return 'MT5 BE ($0.00)';
+}
+
 app.post('/api/mt5/update', async (req, res) => {
   res.setHeader('Connection', 'close');
   const token = extractMt5Token(req);
@@ -8978,29 +8994,21 @@ app.post('/api/mt5/update', async (req, res) => {
                 finalJNotes = `Închis manual direct din MT5 (${target.accountNumber || matchedUser.mt5AccountNumber || ''}) la Break-Even ($0.00)`;
               }
             } else {
-              finalJLabel = target.outcomeStatus === 'TP3_HIT'
-                ? `TP3 Max Hit (+$${(target.pnl || 0).toFixed(2)}) 💎`
-                : target.outcomeStatus === 'TP2_HIT'
-                ? `TP2 Hit (+$${(target.pnl || 0).toFixed(2)}) 🚀`
-                : target.outcomeStatus === 'TP1_HIT'
-                ? `TP1 Securizat (+$${(target.pnl || 0).toFixed(2)}) 🎯`
-                : target.pnl !== undefined && target.pnl > 0
-                ? `MT5 Profit (+$${target.pnl.toFixed(2)})`
-                : target.pnl !== undefined && target.pnl < 0
-                ? `MT5 Pierdere (-$${Math.abs(target.pnl).toFixed(2)})`
-                : 'MT5 BE ($0.00)';
+              finalJLabel = buildMt5OutcomeLabel(target.outcomeStatus, target.pnl);
               finalJNotes = `Actualizat prin conexiunea MT5 (${target.accountNumber || matchedUser.mt5AccountNumber || ''})`;
             }
 
             const riskDist = Math.max(0.0001, Math.abs((target.entryPrice || 1) - (target.stopLoss || 1)));
             const dollarRisk = Math.max(10, Math.round((matchedUser.accountBalance || 100000) * ((matchedUser.riskSettings?.riskPerTrade ?? 1.0) / 100)));
+            // Achieved R:R follows the price distance, the same scale as the planned ratio shown
+            // for the signal (a TP1 close is 1.2R). The money PnL is only a fallback.
             let calculatedRr = 0;
-            if (target.pnl !== undefined) {
-              calculatedRr = Math.round((target.pnl / dollarRisk) * 10) / 10;
-            } else if (target.exitPrice && target.entryPrice && target.isEntryTriggered) {
+            if (target.exitPrice && target.entryPrice && target.isEntryTriggered) {
               const isBuy = (target.type || '').toUpperCase().includes('BUY');
               const move = isBuy ? (target.exitPrice - target.entryPrice) : (target.entryPrice - target.exitPrice);
               calculatedRr = Math.round((move / riskDist) * 10) / 10;
+            } else if (target.pnl !== undefined) {
+              calculatedRr = Math.round((target.pnl / dollarRisk) * 10) / 10;
             }
             if (finalJStatus === 'WIN') calculatedRr = Math.max(0.1, calculatedRr > 0 ? calculatedRr : 1.5);
             else if (finalJStatus === 'LOSS') calculatedRr = Math.min(-0.1, calculatedRr < 0 ? calculatedRr : -1.0);
