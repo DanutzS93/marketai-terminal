@@ -55,7 +55,7 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
   if (!isOpen || !signal) return null;
 
   const isBuy = signal.type.includes('BUY');
-  const badgeOutcome = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(signal), lang, signal.isBeHitAfterTp1, signal.isBeHitAfterTp2);
+  const badgeOutcome = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(signal), lang);
   const summaryText = getLocalizedSignalText(signal, 'summary', lang);
   const rationaleText = getLocalizedSignalText(signal, 'rationale', lang);
   const titleText = getLocalizedSignalText(signal, 'title', lang);

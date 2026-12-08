@@ -1893,13 +1893,6 @@ export default function App() {
             }
             milestoneStatus = 'LOSS';
             milestoneLabel = calculatedPnl !== undefined ? `Stop Loss Hit (-$${Math.abs(calculatedPnl).toFixed(2)}) 🛑` : 'Stop Loss Hit 🛑';
-          } else if (evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) {
-            milestoneExit = sig.entryPrice;
-            if (calculatedPnl === undefined) {
-              calculatedPnl = isBrokerTrade ? (sig.liveProfit ?? 0) : 0;
-            }
-            milestoneStatus = 'BREAKEVEN';
-            milestoneLabel = 'Break-Even Hit 🛡️';
           }
 
           if (milestoneStatus !== 'RUNNING') {

@@ -21,7 +21,6 @@ import {
   BarChart2,
   Lock,
   AlertOctagon,
-  ShieldCheck,
   X,
   XCircle,
   Ban,
@@ -642,8 +641,8 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
               {/* Status Outcome Badge */}
               <div className="flex items-center gap-2 bg-[#0B1428]/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 shadow-sm">
                 <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider font-mono">{lang === 'ro' ? 'Stare:' : 'Status:'}</span>
-                <span className={`px-2.5 py-0.5 rounded-md text-xs border font-mono font-bold ${getOutcomeBadgeDetails(getEffectiveOutcomeStatus(featuredSignal), lang, featuredSignal.isBeHitAfterTp1).badgeClass}`}>
-                  {getOutcomeBadgeDetails(getEffectiveOutcomeStatus(featuredSignal), lang, featuredSignal.isBeHitAfterTp1).label}
+                <span className={`px-2.5 py-0.5 rounded-md text-xs border font-mono font-bold ${getOutcomeBadgeDetails(getEffectiveOutcomeStatus(featuredSignal), lang).badgeClass}`}>
+                  {getOutcomeBadgeDetails(getEffectiveOutcomeStatus(featuredSignal), lang).label}
                 </span>
               </div>
 
@@ -829,13 +828,6 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                     </span>
                   );
                 } else if (status === 'TP2_HIT') {
-                  if (featuredSignal.isBeHitAfterTp2) {
-                    return (
-                      <span className="text-emerald-300 bg-emerald-950/60 px-3 py-1 rounded-lg border border-emerald-400 font-medium flex items-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.25)]">
-                        🚀 <b>{lang === 'ro' ? 'TP1 & TP2 Atins, BE Atins (Trade Închis)' : 'TP1 & TP2 Hit, BE Hit (Trade Closed)'}</b>: {lang === 'ro' ? `Câștiguri securizate la TP1 & TP2 ($${featuredSignal.targetPrice2}), restul poziției închisă la BE ($${entryStr}).` : `Profits locked at TP1 & TP2 ($${featuredSignal.targetPrice2}), remainder closed at BE ($${entryStr}).`}
-                      </span>
-                    );
-                  }
                   return (
                     <span className="text-emerald-300 bg-emerald-950/60 px-3 py-1 rounded-lg border border-emerald-400 font-medium flex items-center gap-1.5">
                       🚀 <b>{lang === 'ro' ? 'WIN TP2 Atins (Țintă TP3)' : 'WIN TP2 Hit (Target TP3)'}</b>: {lang === 'ro' ? `Tranzacție câștigătoare la TP2 ($${featuredSignal.targetPrice2}). Țintă deschisă spre TP3.` : `Winning trade at TP2 ($${featuredSignal.targetPrice2}). Target open to TP3.`}
@@ -1042,37 +1034,6 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
             </div>
           </div>
 
-          {/* TP1 & Break-Even Recommendation Banner */}
-          {featuredSignal.isBeHitAfterTp1 ? (
-            <div className="p-3.5 bg-emerald-950/70 border border-emerald-500/50 rounded-xl flex items-center gap-3 text-xs text-emerald-200 font-medium shadow-lg backdrop-blur-md relative z-10">
-              <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
-              <div>
-                <strong className="font-bold block text-emerald-300">
-                  {lang === 'ro' ? '🎯 TP1 Atins – Închidere Integrală' : '🎯 TP1 Hit – Full Close'}
-                </strong>
-                <span>
-                  {lang === 'ro'
-                    ? `Poziția a fost închisă integral la TP1 (1.2R). Nu se mai lasă runner pe Break-Even. Tranzacție finalizată.`
-                    : `The position was fully closed at TP1 (1.2R). No break-even runner is left open. Trade completed.`}
-                </span>
-              </div>
-            </div>
-          ) : ['TP1_HIT', 'TP2_HIT', 'TP3_HIT'].includes(featuredSignal.outcomeStatus || '') ? (
-            <div className="p-3.5 bg-amber-950/60 border border-amber-500/40 rounded-xl flex items-center gap-3 text-xs text-amber-200 font-medium shadow-lg backdrop-blur-md relative z-10">
-              <Zap className="w-5 h-5 text-amber-400 shrink-0" />
-              <div>
-                <strong className="font-bold block text-amber-300">
-                  {lang === 'ro' ? '🎯 Recomandare Management Risc (TP1 Atins)' : '🎯 Risk Management Recommendation (TP1 Hit)'}
-                </strong>
-                <span>
-                  {lang === 'ro'
-                    ? `TP1 atins: închideți integral poziția (1.2R). Nu se mai lasă runner pe Break-Even.`
-                    : `TP1 hit: close the full position (1.2R). No break-even runner is left open.`}
-                </span>
-              </div>
-            </div>
-          ) : null}
-
           {/* Rationale & Plan Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-5 border-t border-white/10 relative z-10 mt-5">
             {/* Detailed Rationale */}
@@ -1234,7 +1195,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
         {/* Mobile View: Stacked Cards (Frosted Glass) */}
         <div className="block md:hidden space-y-3">
           {filteredSignals.map((sig) => {
-            const badge = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(sig), lang, sig.isBeHitAfterTp1, sig.isBeHitAfterTp2);
+            const badge = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(sig), lang);
             return (
               <div
                 key={sig.id}
@@ -1478,7 +1439,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
             </thead>
             <tbody className="divide-y divide-white/5 bg-transparent">
               {filteredSignals.map((sig) => {
-                const badge = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(sig), lang, sig.isBeHitAfterTp1, sig.isBeHitAfterTp2);
+                const badge = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(sig), lang);
                 return (
                   <tr
                     key={sig.id}

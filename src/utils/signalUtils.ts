@@ -1420,42 +1420,24 @@ export function calculateSignalStats(signals: TradingSignal[]): SignalStatistics
 
 export function getOutcomeBadgeDetails(
   outcomeStatusOrSig?: string | Partial<TradingSignal>,
-  lang: 'ro' | 'en' = 'ro',
-  isBeHitAfterTp1?: boolean,
-  isBeHitAfterTp2?: boolean
+  lang: 'ro' | 'en' = 'ro'
 ): { label: string; badgeClass: string; icon: string } {
   let outcomeStatus: string | undefined;
   if (typeof outcomeStatusOrSig === 'string') {
     outcomeStatus = outcomeStatusOrSig;
   } else if (typeof outcomeStatusOrSig === 'object' && outcomeStatusOrSig !== null) {
     outcomeStatus = getEffectiveOutcomeStatus(outcomeStatusOrSig);
-    if (isBeHitAfterTp1 === undefined) isBeHitAfterTp1 = outcomeStatusOrSig.isBeHitAfterTp1;
-    if (isBeHitAfterTp2 === undefined) isBeHitAfterTp2 = outcomeStatusOrSig.isBeHitAfterTp2;
   } else {
     outcomeStatus = undefined;
   }
   switch (outcomeStatus) {
     case 'TP1_HIT':
-      if (isBeHitAfterTp1) {
-        return {
-          label: lang === 'ro' ? 'TP1 Atins (Trade Închis) 🎯' : 'TP1 Hit (Trade Closed) 🎯',
-          badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 font-bold',
-          icon: '🎯',
-        };
-      }
       return {
         label: lang === 'ro' ? 'WIN TP1 (Poziție Închisă 1.2R) 🎯' : 'WIN TP1 (Position Closed at 1.2R) 🎯',
         badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 font-bold',
         icon: '🎯',
       };
     case 'TP2_HIT':
-      if (isBeHitAfterTp2) {
-        return {
-          label: lang === 'ro' ? 'TP1 & TP2 Atins, BE Atins (Trade Închis)' : 'TP1 & TP2 Hit, BE Hit (Trade Closed)',
-          badgeClass: 'bg-emerald-700 text-white border-emerald-800 font-bold shadow-xs',
-          icon: '🚀',
-        };
-      }
       return {
         label: lang === 'ro' ? 'WIN TP2 (Securizat | Țintă TP3) 🚀' : 'WIN TP2 (Secured | Target TP3) 🚀',
         badgeClass: 'bg-emerald-600 text-white border-emerald-700 font-bold shadow-xs',
@@ -2083,29 +2065,15 @@ export function calculateTradePnLMetrics(
     // TP1 is a full close at 1.2R, so the achieved result is the full TP1 distance (no 70/30 scale-out)
     const tp1Dist = Math.abs(signal.targetPrice1 - signal.entryPrice);
     const rawTp1Rr = Math.max(0.5, Math.round((tp1Dist / riskDist) * 10) / 10);
-    if (signal.isBeHitAfterTp1) {
-      rr = Math.round(rawTp1Rr * 100) / 100;
-      pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
-      statusLabel = isRo ? 'TP1 Închis Integral (1.2R)' : 'TP1 Full Close (1.2R)';
-    } else {
-      rr = rawTp1Rr;
-      pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
-      statusLabel = isRo ? 'TP1 Atins' : 'TP1 Hit';
-    }
+    rr = rawTp1Rr;
+    pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
+    statusLabel = isRo ? 'TP1 Atins' : 'TP1 Hit';
   } else if (status === 'TP2_HIT') {
-    const tp1Dist = Math.abs(signal.targetPrice1 - signal.entryPrice);
     const tp2Dist = Math.abs(signal.targetPrice2 - signal.entryPrice);
-    const rawTp1Rr = Math.max(0.5, Math.round((tp1Dist / riskDist) * 10) / 10);
     const rawTp2Rr = Math.max(1.0, Math.round((tp2Dist / riskDist) * 10) / 10);
-    if (signal.isBeHitAfterTp2) {
-      rr = Math.round((rawTp1Rr * 0.35 + rawTp2Rr * 0.35) * 100) / 100;
-      pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
-      statusLabel = isRo ? 'TP2 Securizat (BE)' : 'TP2 Secured (BE)';
-    } else {
-      rr = rawTp2Rr;
-      pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
-      statusLabel = isRo ? 'TP2 Atins' : 'TP2 Hit';
-    }
+    rr = rawTp2Rr;
+    pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
+    statusLabel = isRo ? 'TP2 Atins' : 'TP2 Hit';
   } else if (status === 'TP3_HIT') {
     const tp3Dist = Math.abs(signal.targetPrice3 - signal.entryPrice);
     const rawTp3Rr = Math.max(1.5, Math.round((tp3Dist / riskDist) * 10) / 10);
