@@ -1,4 +1,4 @@
-export const MT5_EA_VERSION = '4.90';
+export const MT5_EA_VERSION = '4.91';
 
 export function getMql5EaCode(
   mt5Endpoint: string,
@@ -156,6 +156,7 @@ int    liveMaxTradesPerDay    = 50;
 int    liveMaxTradesPerSymbol = 50;
 bool   liveAutoBreakEven      = false;
 bool   liveTrailingStop       = false;
+bool   liveStopTradingOnLoss  = false;
 int    liveTrailDistancePoints = InpTrailDistancePoints;
 int    liveMinConfidence      = 75;
 
@@ -750,6 +751,14 @@ bool CheckRiskAllowed(string sym, string &reason)
    int todayTradesCount = 0;
    GetTodayStats(todayProfit, todayTradesCount);
    
+   // 0. Stop Trading On Loss (user kill switch synced from web)
+   if(liveStopTradingOnLoss)
+   {
+      reason = "STOP TRADING ON LOSS ACTIVE: no new trades allowed from MarketAI risk rules";
+      lastGuardStatus = "STOPPED BY STOP-TRADING-ON-LOSS";
+      return false;
+   }
+   
    // 1. Max Daily Loss Guard
    if(liveMaxDailyLoss > 0 && todayProfit <= -liveMaxDailyLoss)
    {
@@ -813,6 +822,9 @@ void UpdateRiskRulesFromJson(string json)
    
    string trailingStopStr = ExtractJsonNestedValue(json, "riskRules", "trailingStop");
    if(trailingStopStr != "") liveTrailingStop = (trailingStopStr == "true");
+
+   string stopTradingOnLossStr = ExtractJsonNestedValue(json, "riskRules", "stopTradingOnLoss");
+   if(stopTradingOnLossStr != "") liveStopTradingOnLoss = (stopTradingOnLossStr == "true");
 
    string targetSymbol = (InpBrokerSymbol != "") ? InpBrokerSymbol : _Symbol;
    string symUp = targetSymbol;
@@ -888,6 +900,7 @@ void UpdateChartHUD()
                 " Risk Per Trade    : " + DoubleToString(liveRiskPercent, 1) + "% (" + (InpUseDynamicLot ? "Dynamic Lot Size" : "Fixed Lot") + ")\\n" +
                 " Auto Break-Even   : " + (liveAutoBreakEven ? "ACTIV (Inchide 100% din pozitie la TP1)" : "DEZACTIVAT") + "\\n" +
                 " Smart Trailing    : " + (liveTrailingStop ? "ACTIVE" : "DISABLED") + "\\n" +
+                " Stop On Loss      : " + (liveStopTradingOnLoss ? "ACTIVE (no new trades)" : "DISABLED") + "\\n" +
                 "-------------------------------------------------------\\n" +
                 " Guard Status      : [" + lastGuardStatus + "]\\n" +
                 " Web Sync Status   : " + (InpSyncRiskRulesFromWeb ? "LIVE REAL-TIME SYNC" : "OFFLINE / LOCAL INPUTS") + "\\n" +
@@ -911,6 +924,7 @@ int OnInit()
    liveMaxTradesPerSymbol = InpMaxTradesPerSymbol;
    liveAutoBreakEven      = InpAutoBreakEven;
    liveTrailingStop       = InpSmartTrailingStop;
+   liveStopTradingOnLoss  = false;
 
    string targetSymbol = (InpBrokerSymbol != "") ? InpBrokerSymbol : _Symbol;
    SetupTradeFillingMode(targetSymbol);
