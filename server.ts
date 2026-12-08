@@ -36,7 +36,11 @@ import { getDailyMacroBriefingWithCache } from './src/utils/dailyMacroBriefingSe
 dotenv.config();
 
 const app = express();
-const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 8000;
+const PORT = (() => {
+  const raw = Number(process.env.PORT);
+  // An empty or non-positive PORT (some shells export PORT=0) must not bind a random port.
+  return Number.isFinite(raw) && raw > 0 && raw < 65536 ? raw : 8000;
+})();
 
 // Global signals and cancellation tracking for bridge endpoints
 let serverActiveSignals: any[] = [];
@@ -1141,6 +1145,13 @@ app.post('/api/user/sync-data', async (req, res) => {
       if (s && s.id) {
         const existing = existingMap.get(String(s.id));
         if (existing) {
+          // A signal the server already resolved as a manual close keeps that state. A stale
+          // dashboard snapshot (or an older EA report) must not turn it back into TP1_HIT / SL_HIT.
+          const isManualCloseExisting =
+            existing.isManualClose === true ||
+            existing.closedManually === true ||
+            existing.firstHitMilestone === 'MANUAL_CLOSE' ||
+            String(existing.outcomeStatus || '').startsWith('MANUAL_');
           existingMap.set(String(s.id), {
             ...existing,
             ...s,
@@ -1152,7 +1163,12 @@ app.post('/api/user/sync-data', async (req, res) => {
             status: (existing.status === 'CLOSED' || s.status === 'CLOSED')
               ? 'CLOSED'
               : (existing.status === 'RUNNING' ? 'RUNNING' : (s.status || existing.status)),
-            outcomeStatus: (existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus),
+            outcomeStatus: isManualCloseExisting
+              ? (existing.outcomeStatus || s.outcomeStatus)
+              : ((existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus)),
+            firstHitMilestone: isManualCloseExisting ? existing.firstHitMilestone : (s.firstHitMilestone || existing.firstHitMilestone),
+            isManualClose: existing.isManualClose === true || s.isManualClose === true,
+            closedManually: existing.closedManually === true || s.closedManually === true,
             placedAccounts: { ...(s.placedAccounts || {}), ...(existing.placedAccounts || {}) },
           });
         } else {
@@ -1181,6 +1197,13 @@ app.post('/api/user/sync-data', async (req, res) => {
     }).map((clientEntry: any) => {
       const srvEntry = existingJournalMap.get(String(clientEntry.id));
       if (srvEntry) {
+        // A manual close recorded by the server keeps its label, status and PnL: the dashboard
+        // snapshot that still holds the old "TP1 Securizat" text must not replace them.
+        const isManualSrvEntry =
+          srvEntry.isManualClose === true ||
+          srvEntry.closedManually === true ||
+          String(srvEntry.outcomeLabel || '').startsWith('Închis manual') ||
+          String(srvEntry.outcomeLabel || '').startsWith('Closed manually');
         // If server entry already has confirmed broker PnL from MT5 or NinjaTrader, preserve the real broker PnL!
         const isBrokerConfirmed = Boolean(
           srvEntry.notes?.includes('MT5') ||
@@ -1190,6 +1213,18 @@ app.post('/api/user/sync-data', async (req, res) => {
           srvEntry.outcomeLabel?.includes('NT8') ||
           srvEntry.pnl !== undefined
         );
+        if (isManualSrvEntry) {
+          return {
+            ...clientEntry,
+            pnl: srvEntry.pnl !== undefined ? srvEntry.pnl : clientEntry.pnl,
+            status: srvEntry.status || clientEntry.status,
+            outcomeLabel: srvEntry.outcomeLabel || clientEntry.outcomeLabel,
+            notes: srvEntry.notes || clientEntry.notes,
+            rrAchieved: srvEntry.rrAchieved !== undefined ? srvEntry.rrAchieved : clientEntry.rrAchieved,
+            isManualClose: true,
+            closedManually: true,
+          };
+        }
         if (isBrokerConfirmed && srvEntry.pnl !== undefined) {
           return {
             ...clientEntry,
@@ -8200,6 +8235,13 @@ app.post('/api/mt5/signals/sync', async (req, res) => {
       if (s && s.id) {
         const existing = existingMap.get(String(s.id));
         if (existing) {
+          // A signal the server already resolved as a manual close keeps that state. A stale
+          // dashboard snapshot (or an older EA report) must not turn it back into TP1_HIT / SL_HIT.
+          const isManualCloseExisting =
+            existing.isManualClose === true ||
+            existing.closedManually === true ||
+            existing.firstHitMilestone === 'MANUAL_CLOSE' ||
+            String(existing.outcomeStatus || '').startsWith('MANUAL_');
           existingMap.set(String(s.id), {
             ...existing,
             ...s,
@@ -8211,7 +8253,12 @@ app.post('/api/mt5/signals/sync', async (req, res) => {
             status: (existing.status === 'CLOSED' || s.status === 'CLOSED')
               ? 'CLOSED'
               : (existing.status === 'RUNNING' ? 'RUNNING' : (s.status || existing.status)),
-            outcomeStatus: (existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus),
+            outcomeStatus: isManualCloseExisting
+              ? (existing.outcomeStatus || s.outcomeStatus)
+              : ((existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus)),
+            firstHitMilestone: isManualCloseExisting ? existing.firstHitMilestone : (s.firstHitMilestone || existing.firstHitMilestone),
+            isManualClose: existing.isManualClose === true || s.isManualClose === true,
+            closedManually: existing.closedManually === true || s.closedManually === true,
             placedAccounts: { ...(s.placedAccounts || {}), ...(existing.placedAccounts || {}) },
           });
         } else {
@@ -9458,6 +9505,13 @@ app.post(['/api/ninjatrader/signals/sync', '/api/nt8/signals/sync'], async (req,
       if (s && s.id) {
         const existing = existingMap.get(String(s.id));
         if (existing) {
+          // A signal the server already resolved as a manual close keeps that state. A stale
+          // dashboard snapshot (or an older EA report) must not turn it back into TP1_HIT / SL_HIT.
+          const isManualCloseExisting =
+            existing.isManualClose === true ||
+            existing.closedManually === true ||
+            existing.firstHitMilestone === 'MANUAL_CLOSE' ||
+            String(existing.outcomeStatus || '').startsWith('MANUAL_');
           existingMap.set(String(s.id), {
             ...existing,
             ...s,
@@ -9469,7 +9523,12 @@ app.post(['/api/ninjatrader/signals/sync', '/api/nt8/signals/sync'], async (req,
             status: (existing.status === 'CLOSED' || s.status === 'CLOSED')
               ? 'CLOSED'
               : (existing.status === 'RUNNING' ? 'RUNNING' : (s.status || existing.status)),
-            outcomeStatus: (existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus),
+            outcomeStatus: isManualCloseExisting
+              ? (existing.outcomeStatus || s.outcomeStatus)
+              : ((existing.outcomeStatus && existing.outcomeStatus !== 'PENDING') ? existing.outcomeStatus : (s.outcomeStatus || existing.outcomeStatus)),
+            firstHitMilestone: isManualCloseExisting ? existing.firstHitMilestone : (s.firstHitMilestone || existing.firstHitMilestone),
+            isManualClose: existing.isManualClose === true || s.isManualClose === true,
+            closedManually: existing.closedManually === true || s.closedManually === true,
             placedAccounts: { ...(s.placedAccounts || {}), ...(existing.placedAccounts || {}) },
           });
         } else {
@@ -10259,7 +10318,9 @@ async function startServer() {
   }, 20000);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server MarketAI activ cu cotare REALĂ LSE și WebSocket la http://localhost:${PORT}`);
+    const address = httpServer.address();
+    const livePort = typeof address === 'object' && address ? address.port : PORT;
+    console.log(`Server MarketAI activ cu cotare REALĂ LSE și WebSocket la http://localhost:${livePort}`);
   });
 }
 
