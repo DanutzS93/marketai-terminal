@@ -229,13 +229,13 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className={`sticky top-0 shadow-[0_10px_35px_rgba(0,0,0,0.6)] backdrop-blur-2xl ${isMenuOpen ? 'z-[100]' : 'z-40'}`}>
       {/* Top Navbar in Liquid Frosted Glass */}
-      <div className="bg-[#0B1326]/75 backdrop-blur-2xl text-white px-4 sm:px-6 py-2.5 border-b border-white/10 flex items-center justify-between gap-3 shadow-2xl relative z-[60]">
+      <div className="bg-[#0B1326]/75 backdrop-blur-2xl text-white px-4 sm:px-6 py-2.5 border-b border-white/10 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 shadow-2xl relative z-[60]">
         {/* Subtle top edge specular reflection */}
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent pointer-events-none" />
 
         {/* Brand & Logo */}
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 sm:w-9 sm:h-9 bg-gradient-to-br from-indigo-500 via-indigo-600 to-indigo-800 rounded-xl flex items-center justify-center font-black text-lg sm:text-xl italic text-white shadow-[0_0_20px_rgba(99,102,241,0.5)] border border-indigo-400/40">
+        <div className="flex items-center gap-2.5 min-w-0 justify-self-start">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 bg-gradient-to-br from-indigo-500 via-indigo-600 to-indigo-800 rounded-xl flex items-center justify-center font-black text-lg sm:text-xl italic text-white shadow-[0_0_20px_rgba(99,102,241,0.5)] border border-indigo-400/40">
             Σ
           </div>
           <div>
@@ -247,7 +247,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
               </h1>
             </div>
-            <p className="text-[10px] sm:text-[11px] text-slate-400 hidden md:flex items-center gap-1.5 font-medium">
+            <p className="text-[10px] sm:text-[11px] text-slate-400 hidden 2xl:flex items-center gap-1.5 font-medium whitespace-nowrap">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               <span>{lang === 'ro' ? 'Terminal Analiză & Execuție AI • LSE Quant Feed • Live Data' : 'AI Analysis & Execution Terminal • LSE Quant Feed • Live Data'}</span>
             </p>
@@ -255,7 +255,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Center Desktop Navigation Items */}
-        <nav className="hidden lg:flex items-center gap-1 bg-slate-950/70 p-1 rounded-xl border border-white/10 backdrop-blur-xl shadow-inner">
+        <nav className="hidden xl:flex items-center gap-1 bg-slate-950/70 p-1 rounded-xl border border-white/10 backdrop-blur-xl shadow-inner justify-self-center">
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
             const isLocked = isTabLocked(item.id, userTier, isAdmin);
@@ -263,17 +263,17 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 key={item.id}
                 onClick={() => handleNavClick(item.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
                   isActive
                     ? 'liquid-indigo text-white font-bold shadow-[0_0_15px_rgba(99,102,241,0.35)] border border-indigo-400/40'
                     : isLocked
                     ? 'text-slate-400/80 hover:text-slate-200 hover:bg-white/5 border border-transparent'
                     : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'
                 }`}
-                title={isLocked ? (lang === 'ro' ? 'Funcție Blocată în Pachetul Curent' : 'Feature Locked in Current Tier') : undefined}
+                title={isLocked ? (lang === 'ro' ? 'Funcție Blocată în Pachetul Curent' : 'Feature Locked in Current Tier') : (lang === 'ro' ? item.labelRo : item.labelEn)}
               >
                 {item.icon}
-                <span>{lang === 'ro' ? item.labelRo : item.labelEn}</span>
+                <span>{lang === 'ro' ? item.shortLabelRo || item.labelRo : item.shortLabelEn || item.labelEn}</span>
                 {isLocked && (
                   <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0 ml-0.5" />
                 )}
@@ -292,7 +292,7 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Right Section: Language Toggle & 3-Line Dropdown Menu Button */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 justify-self-end shrink-0">
           {/* Language Switcher (Always visible and accessible) */}
           <button
             onClick={onToggleLang}
@@ -573,7 +573,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
 
                 {/* 6. Mobile Navigation Menu (for < lg screen sizes) */}
-                <div className="lg:hidden pt-2 border-t border-white/10 space-y-1">
+                <div className="xl:hidden pt-2 border-t border-white/10 space-y-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 block mb-1">
                     {lang === 'ro' ? 'Meniu Navigare' : 'Navigation Menu'}
                   </span>
@@ -616,7 +616,7 @@ export const Header: React.FC<HeaderProps> = ({
       <nav
         id="mobile-navigation-row"
         aria-label={lang === 'ro' ? 'Rând Navigare Mobil' : 'Mobile Navigation Bar'}
-        className="lg:hidden bg-[#070D1A]/90 backdrop-blur-xl border-b border-white/10 px-2.5 py-2 overflow-x-auto no-scrollbar flex items-center gap-1.5 shadow-inner select-none relative z-10"
+        className="xl:hidden bg-[#070D1A]/90 backdrop-blur-xl border-b border-white/10 px-2.5 py-2 overflow-x-auto no-scrollbar flex items-center gap-1.5 shadow-inner select-none relative z-10"
       >
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
