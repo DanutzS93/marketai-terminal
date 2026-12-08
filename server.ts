@@ -43,6 +43,21 @@ let serverActiveSignals: any[] = [];
 const serverCancelledSignalIds = new Set<string>();
 
 /**
+ * True only when a bridge (MT5 / NinjaTrader) actually placed this signal. Closing anything else
+ * from the dashboard must not queue a bridge close: there is no position or order to close.
+ */
+function isBridgePlacedSignal(sig: any): boolean {
+  if (!sig) return false;
+  if (sig.mt5Placed === true || sig.ninjaTraderPlaced === true) return true;
+  if (sig.accountSource === 'MT5' || sig.accountSource === 'NINJATRADER') return true;
+  const placed = sig.placedAccounts;
+  if (placed && typeof placed === 'object') {
+    return Object.values(placed).some((acc: any) => Boolean(acc && acc.placed));
+  }
+  return false;
+}
+
+/**
  * Registers a manually closed signal so the MT5 / NinjaTrader EAs receive its ID in cancelled_ids
  * and close the live position or delete the pending order. The ID stays in user.signals, so the
  * closed trade keeps showing in the dashboard history.
@@ -1466,7 +1481,7 @@ app.post('/api/user/close-trade', async (req, res) => {
   // positions and pending orders for IDs that arrive in cancelled_ids. A manual close used to
   // only set the signal to CLOSED, so live positions stayed open in MT5. Kept in a separate list
   // so the closed trade stays visible in the dashboard (deletedSignalIds hides it everywhere).
-  if (targetSig) queueBridgeClose(user, String(signalId));
+  if (targetSig && isBridgePlacedSignal(targetSig)) queueBridgeClose(user, String(signalId));
 
   // Also update active server signals if running
   serverActiveSignals = serverActiveSignals.map((s) => {
@@ -1551,9 +1566,11 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   }
 
   // Broadcast every closed signal to the bridges so MT5 / NinjaTrader close the matching
-  // positions and delete the pending orders (the EAs act only on cancelled_ids).
+  // positions and delete the pending orders (the EAs act only on cancelled_ids). Only signals that
+  // exist on the server and were actually placed on a bridge are queued.
   for (const id of targetIds) {
-    queueBridgeClose(user, String(id));
+    const closedSig = (user.signals || []).find((s: any) => s && String(s.id) === String(id));
+    if (closedSig && isBridgePlacedSignal(closedSig)) queueBridgeClose(user, String(id));
   }
 
   serverActiveSignals = serverActiveSignals.map((s) => {
@@ -8789,12 +8806,14 @@ app.post('/api/mt5/update', async (req, res) => {
           const hasTpHit = ['TP1', 'TP2', 'TP3'].includes(target.firstHitMilestone || '') || ['TP1_HIT', 'TP2_HIT', 'TP3_HIT'].includes(target.outcomeStatus);
           const isTpOrSlOutcome = ['TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT'].includes(outcomeStatus || target.outcomeStatus) || hasTpHit;
           const isTradeCancel = status === 'CANCELLED' || milestone === 'MANUAL_CANCEL';
-          const isTradeManualClose = !isTpOrSlOutcome && (
+          // CLOSED_VIA_TERMINAL means the position was closed by a command from the dashboard, so it is
+          // always a manual close even when an older EA derived TP1_HIT / SL_HIT from the PnL sign.
+          const isTradeManualClose = milestone === 'CLOSED_VIA_TERMINAL' || (!isTpOrSlOutcome && (
             isManualClose === true || 
             milestone === 'MANUAL_CLOSE' || 
             (typeof outcomeStatus === 'string' && outcomeStatus.startsWith('MANUAL_')) ||
             isTradeCancel
-          );
+          ));
 
           if (isTradeCancel) {
             target.status = 'CANCELLED';
@@ -8837,9 +8856,32 @@ app.post('/api/mt5/update', async (req, res) => {
             didChange = true;
           }
 
+          // A commanded close (dashboard -> bridge) can report 0.00 when the EA cannot resolve the
+          // deal profit. That report must not wipe the realized PnL already recorded for the signal;
+          // the signal mirrors the journal entry written by the dashboard close instead.
+          const commandedClose = isTradeManualClose || isTradeCancel;
+          const reportedPnlNumber = incomingPnl !== undefined && !isNaN(Number(incomingPnl))
+            ? Math.round(Number(incomingPnl) * 100) / 100
+            : undefined;
+          const journalEntryForSignal = matchedUser.tradeJournal?.find(
+            (j: any) => j && (j.linkedSignalId === target.id || j.id === `sig_journal_${target.id}`)
+          );
+          const signalPnlRecorded = target.pnl !== undefined && Number(target.pnl) !== 0 ? Number(target.pnl) : undefined;
+          const journalPnlRecorded = journalEntryForSignal?.pnl !== undefined && Number(journalEntryForSignal.pnl) !== 0
+            ? Number(journalEntryForSignal.pnl)
+            : undefined;
+          const keepsRecordedPnl = commandedClose && reportedPnlNumber === 0 && (signalPnlRecorded !== undefined || journalPnlRecorded !== undefined);
+          const recordedPnl = signalPnlRecorded !== undefined ? signalPnlRecorded : journalPnlRecorded;
+
           if (incomingPnl !== undefined && !isNaN(Number(incomingPnl))) {
             const roundedPnl = Math.round(Number(incomingPnl) * 100) / 100;
-            if (target.status === 'CLOSED' || target.status === 'CANCELLED' || isTradeManualClose || milestone === 'POSITION_CLOSED' || milestone === 'HISTORICAL_SYNC') {
+            if (keepsRecordedPnl && recordedPnl !== undefined) {
+              if (target.pnl !== recordedPnl) {
+                target.pnl = recordedPnl;
+                target.realizedProfit = recordedPnl;
+                didChange = true;
+              }
+            } else if (target.status === 'CLOSED' || target.status === 'CANCELLED' || isTradeManualClose || milestone === 'POSITION_CLOSED' || milestone === 'HISTORICAL_SYNC') {
               if (target.pnl !== roundedPnl) {
                 target.pnl = roundedPnl;
                 target.realizedProfit = roundedPnl;
@@ -8863,7 +8905,13 @@ app.post('/api/mt5/update', async (req, res) => {
           const isMarket = target.executionType && target.executionType.toUpperCase().includes('MARKET');
           const fallbackOutcome = (isMarket || target.isEntryTriggered) ? 'RUNNING' : 'PENDING';
           let effOutcome = outcomeStatus || target.outcomeStatus;
-          if (outcomeStatus === 'SL_HIT' || milestone === 'SL_HIT' || (target.status === 'CLOSED' && target.pnl !== undefined && target.pnl < 0 && !outcomeStatus?.startsWith('TP'))) {
+          // Cancelled / manually closed signals are resolved first: a manual close must never be
+          // rewritten as a TP1_HIT or SL_HIT, nor set firstHitMilestone (it stays permanent).
+          if (isTradeCancel) {
+            effOutcome = 'CANCELLED';
+          } else if (isTradeManualClose) {
+            effOutcome = target.pnl !== undefined && target.pnl > 0 ? 'MANUAL_PROFIT' : (target.pnl !== undefined && target.pnl < 0 ? 'MANUAL_LOSS' : 'MANUAL_BE');
+          } else if (outcomeStatus === 'SL_HIT' || milestone === 'SL_HIT' || (target.status === 'CLOSED' && target.pnl !== undefined && target.pnl < 0 && !outcomeStatus?.startsWith('TP'))) {
             effOutcome = 'SL_HIT';
           } else if (milestone === 'TP3' || outcomeStatus === 'TP3_HIT' || target.firstHitMilestone === 'TP3') {
             effOutcome = 'TP3_HIT';
@@ -8880,10 +8928,6 @@ app.post('/api/mt5/update', async (req, res) => {
               target.closedAt = target.closedAt || new Date().toISOString();
               didChange = true;
             }
-          } else if (isTradeCancel) {
-            effOutcome = 'CANCELLED';
-          } else if (isTradeManualClose) {
-            effOutcome = target.pnl !== undefined && target.pnl > 0 ? 'MANUAL_PROFIT' : (target.pnl !== undefined && target.pnl < 0 ? 'MANUAL_LOSS' : 'MANUAL_BE');
           } else if (isTpOrSlOutcome) {
             effOutcome = outcomeStatus || target.outcomeStatus;
           } else if (!effOutcome || effOutcome === 'OPENED' || effOutcome === 'PROFIT') {
@@ -8962,31 +9006,37 @@ app.post('/api/mt5/update', async (req, res) => {
             else if (finalJStatus === 'LOSS') calculatedRr = Math.min(-0.1, calculatedRr < 0 ? calculatedRr : -1.0);
             else if (finalJStatus === 'BREAKEVEN') calculatedRr = 0;
 
+            // A journal entry already written by the dashboard manual close keeps its realized PnL,
+            // status, RR and exit price. The EA close report can carry 0.00 when the deal lookup
+            // fails, and letting it rewrite the entry would wipe the recorded result.
+            const keepsManualJournalResult =
+              (jEntry?.isManualClose === true || jEntry?.closedManually === true) && jEntry?.pnl !== undefined;
+
             if (jEntry) {
-              if (target.pnl !== undefined && jEntry.pnl !== target.pnl) {
+              if (!keepsManualJournalResult && target.pnl !== undefined && jEntry.pnl !== target.pnl) {
                 jEntry.pnl = target.pnl;
                 jEntry.status = finalJStatus;
                 jEntry.rrAchieved = calculatedRr;
                 didChange = true;
-              } else if (finalJStatus !== jEntry.status) {
+              } else if (!keepsManualJournalResult && finalJStatus !== jEntry.status) {
                 jEntry.status = finalJStatus;
                 jEntry.rrAchieved = calculatedRr;
                 didChange = true;
               }
-              if (jEntry.outcomeLabel !== finalJLabel) {
+              if (!keepsManualJournalResult && jEntry.outcomeLabel !== finalJLabel) {
                 jEntry.outcomeLabel = finalJLabel;
                 didChange = true;
               }
-              if (finalJNotes && jEntry.notes !== finalJNotes) {
+              if (!keepsManualJournalResult && finalJNotes && jEntry.notes !== finalJNotes) {
                 jEntry.notes = finalJNotes;
                 didChange = true;
               }
-              if (isTradeManualClose) {
+              if (isTradeManualClose && (!jEntry.isManualClose || !jEntry.closedManually)) {
                 jEntry.isManualClose = true;
                 jEntry.closedManually = true;
                 didChange = true;
               }
-              if (target.exitPrice !== undefined && jEntry.exitPrice !== target.exitPrice) {
+              if (!keepsManualJournalResult && target.exitPrice !== undefined && jEntry.exitPrice !== target.exitPrice) {
                 jEntry.exitPrice = target.exitPrice;
                 didChange = true;
               }
@@ -9038,7 +9088,11 @@ app.post('/api/mt5/update', async (req, res) => {
           const jMatch = matchedUser.tradeJournal?.find((j: any) => j && (j.linkedSignalId === signal_id || j.id === signal_id || j.id === `sig_journal_${signal_id}`));
           if (jMatch) {
             const isBuy = jMatch.direction === 'BUY';
-            const effPnl = incomingPnl !== undefined ? Math.round(Number(incomingPnl) * 100) / 100 : jMatch.pnl;
+            const reportedPnl = incomingPnl !== undefined ? Math.round(Number(incomingPnl) * 100) / 100 : undefined;
+            // Same guard as above: a 0.00 close report keeps the journal's recorded PnL.
+            const effPnl = reportedPnl === 0 && jMatch.pnl !== undefined && Number(jMatch.pnl) !== 0
+              ? jMatch.pnl
+              : (reportedPnl !== undefined ? reportedPnl : jMatch.pnl);
             const restored: any = {
               id: signal_id,
               symbol: jMatch.symbol,
@@ -9085,8 +9139,12 @@ app.post('/api/mt5/update', async (req, res) => {
         serverTarget.mt5PlacedAt = serverTarget.mt5PlacedAt || new Date().toISOString();
         serverTarget.accountSource = 'MT5';
         if (incomingPnl !== undefined && !isNaN(Number(incomingPnl))) {
-          serverTarget.pnl = Math.round(Number(incomingPnl) * 100) / 100;
-          serverTarget.realizedProfit = serverTarget.pnl;
+          const roundedServerPnl = Math.round(Number(incomingPnl) * 100) / 100;
+          const serverPnlRecorded = serverTarget.pnl !== undefined && Number(serverTarget.pnl) !== 0 ? Number(serverTarget.pnl) : undefined;
+          if (!(roundedServerPnl === 0 && serverPnlRecorded !== undefined)) {
+            serverTarget.pnl = roundedServerPnl;
+            serverTarget.realizedProfit = serverTarget.pnl;
+          }
         }
         if (exitPrice !== undefined && !isNaN(Number(exitPrice)) && Number(exitPrice) > 0) {
           serverTarget.exitPrice = Number(exitPrice);

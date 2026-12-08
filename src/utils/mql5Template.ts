@@ -1,4 +1,4 @@
-export const MT5_EA_VERSION = '4.93';
+export const MT5_EA_VERSION = '4.94';
 
 export function getMql5EaCode(
   mt5Endpoint: string,
@@ -982,6 +982,33 @@ void MarkSignalCancelReported(string sId)
    g_reportedCancelledSigIds[sz] = sId;
 }
 
+// Signals whose position was closed BY A COMMAND from the platform (cancelled_ids).
+// The position monitor must report these as a manual close instead of guessing TP1_HIT/SL_HIT
+// from the sign of the realized PnL.
+string g_terminalClosedSigIds[];
+
+bool IsTerminalCloseCommand(string sId)
+{
+   if(sId == "") return false;
+   for(int k = 0; k < ArraySize(g_terminalClosedSigIds); k++)
+   {
+      if(g_terminalClosedSigIds[k] == sId) return true;
+   }
+   return false;
+}
+
+void MarkTerminalCloseCommand(string sId)
+{
+   if(sId == "" || IsTerminalCloseCommand(sId)) return;
+   int sz = ArraySize(g_terminalClosedSigIds);
+   ArrayResize(g_terminalClosedSigIds, sz + 1);
+   g_terminalClosedSigIds[sz] = sId;
+   if(ArraySize(g_terminalClosedSigIds) > 200)
+   {
+      ArrayRemove(g_terminalClosedSigIds, 0, 100);
+   }
+}
+
 void CheckCancelledOrdersInHistory()
 {
    static datetime lastHistOrderCheck = 0;
@@ -1672,8 +1699,9 @@ void CheckAndReportTrackedTrades()
             milestone = "TP1_HIT";
             isManualClose = false;
          }
-         else if(isManualClose)
+         else if(isManualClose || IsTerminalCloseCommand(trackedTrades[i].signalId))
          {
+            isManualClose = true;
             outcome = (realPnl > 0.01) ? "MANUAL_PROFIT" : ((realPnl < -0.01) ? "MANUAL_LOSS" : "MANUAL_BE");
             milestone = "MANUAL_CLOSE";
          }
@@ -2283,12 +2311,26 @@ void FetchAndExecuteSignals()
 
                   if(shouldClose)
                   {
+                     string closeSigId = (sigToCheck != "" ? sigToCheck : comment);
+                     // Remember the platform-ordered close first, so the position monitor does not
+                     // report it as TP1_HIT/SL_HIT derived from the PnL sign.
+                     MarkTerminalCloseCommand(closeSigId);
                      trade.PositionClose(posTicket);
                      Sleep(100);
                      double exitPr = 0.0;
-                     double realizedPnl = GetRealizedProfitForPosition(posTicket, exitPr);
-                     Print("MarketAI: Position #", posTicket, " (Signal: ", (sigToCheck != "" ? sigToCheck : comment), ") on ", posSym, " closed via Web Terminal command! Realized PnL: $", DoubleToString(realizedPnl, 2));
-                     SendTradeUpdate((sigToCheck != "" ? sigToCheck : comment), "CLOSED", (realizedPnl > 0 ? "TP1_HIT" : "SL_HIT"), "CLOSED_VIA_TERMINAL", realizedPnl, exitPr);
+                     // Use the position identifier (not the order ticket) so the deal lookup finds the PnL
+                     double realizedPnl = GetRealizedProfitForPosition(posId, exitPr);
+                     string manualOutcome = (realizedPnl > 0.01) ? "MANUAL_PROFIT" : ((realizedPnl < -0.01) ? "MANUAL_LOSS" : "MANUAL_BE");
+                     Print("MarketAI: Position #", posTicket, " (Signal: ", closeSigId, ") on ", posSym, " closed via Web Terminal command! Realized PnL: $", DoubleToString(realizedPnl, 2));
+                     int closedIdx = FindTrackedTradeIndex(posId, posTicket);
+                     if(closedIdx >= 0)
+                     {
+                        // Skip the duplicate POSITION_CLOSED report from the monitor
+                        trackedTrades[closedIdx].isClosed = true;
+                        trackedTrades[closedIdx].finalPnl = realizedPnl;
+                        trackedTrades[closedIdx].lastCloseAttempt = TimeCurrent();
+                     }
+                     SendTradeUpdate(closeSigId, "CLOSED", manualOutcome, "CLOSED_VIA_TERMINAL", realizedPnl, exitPr, true);
                      if(activeSignalId == sigToCheck || activeSignalId == comment) activeSignalId = "";
                   }
                }
