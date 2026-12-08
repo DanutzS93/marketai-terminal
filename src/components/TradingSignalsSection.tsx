@@ -1579,8 +1579,6 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                           .replace(' (Unfilled)', '')
                           .replace(' (Trade Închis)', '')
                           .replace(' (Trade Closed)', '')
-                          .replace(' (Securizat | SL la BE)', '')
-                          .replace(' (Secured | SL at BE)', '')
                           .replace(' (Poziție Închisă 1.2R)', '')
                           .replace(' (Position Closed at 1.2R)', '')
                           .replace(' (Securizat | Țintă TP3)', '')
