@@ -647,12 +647,12 @@ export const BridgeIntegrationModal: React.FC<BridgeIntegrationModalProps> = ({
                 <div className="p-3.5 rounded-xl bg-slate-900/60 border border-white/10 space-y-1">
                   <div className="font-bold text-orange-300 font-mono flex items-center gap-1.5">
                     <span className="w-5 h-5 rounded-full bg-orange-600/40 text-center leading-5 text-white">1</span>
-                    <span>{lang === 'ro' ? 'NinjaScript Editor' : 'NinjaScript Editor'}</span>
+                    <span>{lang === 'ro' ? 'Descarcă / Deschide Editor' : 'Download / Open Editor'}</span>
                   </div>
                   <p className="text-slate-400">
                     {lang === 'ro'
-                      ? 'În NinjaTrader 8: New -> NinjaScript Editor -> Strategies -> Clic dreapta "New Strategy".'
-                      : 'In NinjaTrader 8: New -> NinjaScript Editor -> Strategies -> Right click "New Strategy".'}
+                      ? `Descărcați fișierul MarketAI_NinjaTrader_Bridge_Cont${activeSlot}.cs sau deschideți în NinjaTrader 8: New -> NinjaScript Editor -> Strategies -> Clic dreapta "New Strategy".`
+                      : `Download MarketAI_NinjaTrader_Bridge_Cont${activeSlot}.cs or open NinjaTrader 8: New -> NinjaScript Editor -> Strategies -> Right click "New Strategy".`}
                   </p>
                 </div>
                 <div className="p-3.5 rounded-xl bg-slate-900/60 border border-white/10 space-y-1">
@@ -662,8 +662,8 @@ export const BridgeIntegrationModal: React.FC<BridgeIntegrationModalProps> = ({
                   </div>
                   <p className="text-slate-400">
                     {lang === 'ro'
-                      ? 'Lipiți codul C# copiat mai sus și apăsați F5 (Compile). Așteptați sunetul de confirmare.'
-                      : 'Paste the copied C# code and press F5 (Compile). Wait for the chime.'}
+                      ? 'Deschideți fișierul .cs descărcat (sau lipiți codul copiat) peste conținutul strategiei și apăsați F5 (Compile). Așteptați sunetul de confirmare.'
+                      : 'Open the downloaded .cs file (or paste the copied code) over the strategy content and press F5 (Compile). Wait for the chime.'}
                   </p>
                 </div>
                 <div className="p-3.5 rounded-xl bg-slate-900/60 border border-white/10 space-y-1">
