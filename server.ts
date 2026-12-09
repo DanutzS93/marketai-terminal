@@ -6284,7 +6284,6 @@ app.get('/api/economic-calendar', async (req, res) => {
     isWeekendMode: isWeekend,
     totalCount: formattedEvents.length,
     usdHighImpactCount: usdHighImpactEvents.length,
-    cacheFile: getForexFactoryCacheStatus(),
     usdHighImpactEvents,
     events: formattedEvents,
   });
