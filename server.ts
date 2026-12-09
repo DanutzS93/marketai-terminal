@@ -1494,12 +1494,26 @@ app.post('/api/user/close-trade', async (req, res) => {
 
   const nowIso = new Date().toISOString();
   let targetSig: any = null;
+  let targetIsPendingOrder = false;
 
   // Update signal outcome to CLOSED with manual close reason (do NOT add to deletedSignalIds!)
   if (Array.isArray(user.signals)) {
     user.signals = user.signals.map((s) => {
       if (s.id === signalId) {
         targetSig = s;
+        // A pending order has no open position: a manual close cancels it, it does not close a trade.
+        // No PnL and no journal entry, same as the close-all command.
+        if (s.isEntryTriggered !== true && s.status !== 'RUNNING' && s.outcomeStatus !== 'RUNNING') {
+          targetIsPendingOrder = true;
+          return {
+            ...s,
+            status: 'CANCELLED',
+            outcomeStatus: 'CANCELLED',
+            cancelReasonRo: 'Ordin în așteptare anulat din interfață',
+            cancelReasonEn: 'Pending order cancelled from dashboard',
+            closedAt: nowIso,
+          };
+        }
         const finalExit = exitPrice || s.currentMarketPrice || s.entryPrice;
         const isBuy = (s.type || '').toUpperCase().includes('BUY');
         const riskDist = Math.max(0.0001, Math.abs(s.entryPrice - s.stopLoss));
@@ -1531,14 +1545,14 @@ app.post('/api/user/close-trade', async (req, res) => {
   if (!user.tradeJournal) user.tradeJournal = [];
   const delSetJ = new Set(user.deletedJournalTradeIds || []);
   const isDeletedJ = delSetJ.has(signalId) || delSetJ.has(`sig_journal_${signalId}`);
-  if (journalEntry && !isDeletedJ && !delSetJ.has(journalEntry.id)) {
+  if (journalEntry && !isDeletedJ && !targetIsPendingOrder && !delSetJ.has(journalEntry.id)) {
     const existingIdx = user.tradeJournal.findIndex((t: any) => t.id === journalEntry.id || t.linkedSignalId === signalId);
     if (existingIdx >= 0) {
       user.tradeJournal[existingIdx] = journalEntry;
     } else {
       user.tradeJournal.unshift(journalEntry);
     }
-  } else if (targetSig && !isDeletedJ) {
+  } else if (targetSig && !isDeletedJ && !targetIsPendingOrder) {
     const isBuy = (targetSig.type || '').toUpperCase().includes('BUY');
     const finalExit = exitPrice || targetSig.currentMarketPrice || targetSig.entryPrice;
     const riskDist = Math.max(0.0001, Math.abs(targetSig.entryPrice - targetSig.stopLoss));
@@ -1585,7 +1599,14 @@ app.post('/api/user/close-trade', async (req, res) => {
   // positions and pending orders for IDs that arrive in cancelled_ids. A manual close used to
   // only set the signal to CLOSED, so live positions stayed open in MT5. Kept in a separate list
   // so the closed trade stays visible in the dashboard (deletedSignalIds hides it everywhere).
-  if (targetSig && isBridgePlacedSignal(targetSig)) queueBridgeClose(user, String(signalId));
+  const pendingOrderIdsOnBridge = new Set(
+    (Array.isArray(user.mt5OpenOrders) ? user.mt5OpenOrders : [])
+      .map((o: any) => String(o?.signalId || ''))
+      .filter(Boolean)
+  );
+  if (targetSig && (targetIsPendingOrder || isBridgePlacedSignal(targetSig) || pendingOrderIdsOnBridge.has(String(signalId)))) {
+    queueBridgeClose(user, String(signalId));
+  }
 
   // Also update active server signals if running
   serverActiveSignals = serverActiveSignals.map((s) => {
@@ -1629,6 +1650,18 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   if (Array.isArray(user.signals)) {
     user.signals = user.signals.map((s) => {
       if (targetIds.includes(String(s.id))) {
+        // A pending order has no open position: closing it means a cancel, not a manual close with PnL.
+        const isPendingOrder = s.isEntryTriggered !== true && s.status !== 'RUNNING' && s.outcomeStatus !== 'RUNNING';
+        if (isPendingOrder) {
+          return {
+            ...s,
+            status: 'CANCELLED' as const,
+            outcomeStatus: 'CANCELLED' as const,
+            cancelReasonRo: 'Ordin în așteptare anulat din interfață (Comandă Închidere Totală)',
+            cancelReasonEn: 'Pending order cancelled from dashboard (Close All command)',
+            closedAt: nowIso,
+          };
+        }
         const matchingJournal = Array.isArray(journalEntries) ? journalEntries.find((j: any) => j && (j.linkedSignalId === String(s.id) || j.id === `sig_journal_${s.id}`)) : null;
         const finalExit = matchingJournal?.exitPrice || s.currentMarketPrice || s.entryPrice || 0;
         const finalPnl = matchingJournal?.pnl ?? s.pnl;
@@ -1672,9 +1705,17 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   // Broadcast every closed signal to the bridges so MT5 / NinjaTrader close the matching
   // positions and delete the pending orders (the EAs act only on cancelled_ids). Only signals that
   // exist on the server and were actually placed on a bridge are queued.
+  const pendingOrderIds = new Set(
+    (Array.isArray(user.mt5OpenOrders) ? user.mt5OpenOrders : [])
+      .map((o: any) => String(o?.signalId || ''))
+      .filter(Boolean)
+  );
   for (const id of targetIds) {
     const closedSig = (user.signals || []).find((s: any) => s && String(s.id) === String(id));
-    if (closedSig && isBridgePlacedSignal(closedSig)) queueBridgeClose(user, String(id));
+    // A pending order is live on the bridge even when the signal has no placed flag yet.
+    if (closedSig && (isBridgePlacedSignal(closedSig) || pendingOrderIds.has(String(id)))) {
+      queueBridgeClose(user, String(id));
+    }
   }
 
   serverActiveSignals = serverActiveSignals.map((s) => {
@@ -8417,6 +8458,27 @@ app.post('/api/mt5/account', async (req, res) => {
           const s = matchedUser.signals.find((sig: any) => String(sig.id) === String(ord.signalId) || String(sig.signal_id) === String(ord.signalId));
           if (s) {
             let sChanged = false;
+
+            // The EA already placed this pending order on the bridge. Without this flag a close or
+            // cancel command from the dashboard would never reach the EA, and the order would stay.
+            if (s.mt5Placed !== true) {
+              s.mt5Placed = true;
+              sChanged = true;
+            }
+            if (matchedAccountId) {
+              s.placedAccounts = s.placedAccounts || {};
+              const prevAcc = s.placedAccounts[matchedAccountId] || {};
+              if (prevAcc.placed !== true || prevAcc.platform !== 'MT5') {
+                s.placedAccounts[matchedAccountId] = {
+                  ...prevAcc,
+                  platform: 'MT5',
+                  placed: true,
+                  placedAt: prevAcc.placedAt || new Date().toISOString(),
+                  status: 'PENDING',
+                };
+                sChanged = true;
+              }
+            }
             if (s.status !== 'ACTIVE' && s.status !== 'PENDING') {
               s.status = 'ACTIVE';
               sChanged = true;

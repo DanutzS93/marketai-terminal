@@ -1186,6 +1186,44 @@ export default function App() {
   const handleCloseTrade = async (signalId: string) => {
     const targetSig = reconciledSignals.find((s) => s.id === signalId) || signals.find((s) => s.id === signalId);
     if (!targetSig) return;
+
+    // A pending order has no open position: closing it means a cancel, not a closed trade with PnL.
+    const isPendingOrder = targetSig.isEntryTriggered !== true && targetSig.status !== 'RUNNING' && targetSig.outcomeStatus !== 'RUNNING';
+    if (isPendingOrder) {
+      const cancelIso = new Date().toISOString();
+      setSignals((prev) =>
+        prev.map((s) =>
+          s.id === signalId
+            ? {
+                ...s,
+                status: 'CANCELLED' as const,
+                outcomeStatus: 'CANCELLED' as const,
+                cancelReasonRo: 'Ordin în așteptare anulat din interfață',
+                cancelReasonEn: 'Pending order cancelled from dashboard',
+                closedAt: cancelIso,
+              }
+            : s
+        )
+      );
+      // The server sends the id in cancelled_ids so the MT5 / NinjaTrader EA deletes the order.
+      const cancelToken = authToken || localStorage.getItem('market_ai_auth_token');
+      if (cancelToken) {
+        try {
+          await fetch('/api/user/close-trade', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${cancelToken}`,
+            },
+            body: JSON.stringify({ signalId }),
+          });
+        } catch (err) {
+          console.warn('Cloud cancel pending order failed:', err);
+        }
+      }
+      return;
+    }
+
     const liveQ = quotes[targetSig.instrumentId];
     const exitPrice = liveQ && liveQ.price > 0 ? liveQ.price : (targetSig?.currentMarketPrice || targetSig?.entryPrice || 0);
 
@@ -1337,6 +1375,18 @@ export default function App() {
     setSignals((prev) =>
       prev.map((s) => {
         if (closingIds.includes(s.id)) {
+          // A pending order has no open position: close all cancels it, it is not a closed trade.
+          const isPendingOrder = s.isEntryTriggered !== true && s.status !== 'RUNNING' && s.outcomeStatus !== 'RUNNING';
+          if (isPendingOrder) {
+            return {
+              ...s,
+              status: 'CANCELLED' as const,
+              outcomeStatus: 'CANCELLED' as const,
+              cancelReasonRo: 'Ordin în așteptare anulat din interfață (Comandă Închidere Totală)',
+              cancelReasonEn: 'Pending order cancelled from dashboard (Close All command)',
+              closedAt: nowIso,
+            };
+          }
           const liveQ = quotes[s.instrumentId];
           const exitPrice = liveQ && liveQ.price > 0 ? liveQ.price : (s.currentMarketPrice || s.entryPrice || 0);
           const isBuy = (s.type || '').toUpperCase().includes('BUY');
