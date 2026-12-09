@@ -171,7 +171,7 @@ export const AddTradeModal: React.FC<AddTradeModalProps> = ({
 
     let outcomeLabel = 'Manual Trade';
     if (status === 'WIN') {
-      outcomeLabel = rr >= 3 ? 'TP3 Max Hit 💎' : rr >= 2 ? 'TP2 Hit 🚀' : 'TP1 Hit 🎯';
+      outcomeLabel = rr >= 2 ? 'TP2 Hit 🚀' : 'TP1 Hit 🎯';
     } else if (status === 'LOSS') {
       outcomeLabel = 'Stop Loss Hit 🛑';
     } else if (status === 'BREAKEVEN') {

@@ -85,6 +85,11 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
       ? user.riskSettings.autoBreakEven
       : false
   );
+  const [tp1PartialBe, setTp1PartialBe] = useState<boolean>(
+    typeof user?.riskSettings?.tp1PartialBe === 'boolean'
+      ? user.riskSettings.tp1PartialBe
+      : false
+  );
   const [stopTradingOnLoss, setStopTradingOnLoss] = useState<boolean>(
     typeof user?.riskSettings?.stopTradingOnLoss === 'boolean'
       ? user.riskSettings.stopTradingOnLoss
@@ -220,9 +225,11 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
 
   const handleToggleAutoBreakEven = async (checked: boolean) => {
     setAutoBreakEven(checked);
+    if (checked) setTp1PartialBe(false);
     if (user) {
       if (!user.riskSettings) user.riskSettings = {};
       user.riskSettings.autoBreakEven = checked;
+      if (checked) user.riskSettings.tp1PartialBe = false;
       user.riskSettings.isCustomized = true;
     }
     if (authToken) {
@@ -245,6 +252,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
               maxTradesPerSymbol,
               minSignalScore: minConfidence,
               autoBreakEven: checked,
+              tp1PartialBe: checked ? false : tp1PartialBe,
               stopTradingOnLoss,
               trailingStop,
               trailingStopPoints,
@@ -258,6 +266,53 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
         });
       } catch (err) {
         console.error('Failed to sync autoBreakEven immediately:', err);
+      }
+    }
+  };
+
+  const handleToggleTp1PartialBe = async (checked: boolean) => {
+    setTp1PartialBe(checked);
+    if (checked) setAutoBreakEven(false);
+    if (user) {
+      if (!user.riskSettings) user.riskSettings = {};
+      user.riskSettings.tp1PartialBe = checked;
+      if (checked) user.riskSettings.autoBreakEven = false;
+      user.riskSettings.isCustomized = true;
+    }
+    if (authToken) {
+      try {
+        await fetch('/api/user/sync-data', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            accountBalance,
+            leverage,
+            riskSettings: {
+              ...(user?.riskSettings || {}),
+              riskPerTrade,
+              maxDailyLoss,
+              dailyProfitTarget,
+              maxTradesPerDay,
+              maxTradesPerSymbol,
+              minSignalScore: minConfidence,
+              autoBreakEven: checked ? false : autoBreakEven,
+              tp1PartialBe: checked,
+              stopTradingOnLoss,
+              trailingStop,
+              trailingStopPoints,
+              trailingStopBaseAsset,
+              trailingStopPointsPerAsset: trailingStopConversions.pointsMap,
+              trailingStopCustomOverrides,
+              leverage,
+              isCustomized: true,
+            },
+          }),
+        });
+      } catch (err) {
+        console.error('Failed to sync tp1PartialBe immediately:', err);
       }
     }
   };
@@ -333,6 +388,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
               maxTradesPerSymbol,
               minSignalScore: minConfidence,
               autoBreakEven,
+              tp1PartialBe,
               stopTradingOnLoss,
               trailingStop: checked,
               trailingStopPoints,
@@ -373,6 +429,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
               maxTradesPerSymbol,
               minSignalScore: minConfidence,
               autoBreakEven,
+              tp1PartialBe,
               stopTradingOnLoss,
               trailingStop,
               trailingStopPoints,
@@ -396,6 +453,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
           maxTradesPerSymbol,
           minSignalScore: minConfidence,
           autoBreakEven,
+          tp1PartialBe,
           stopTradingOnLoss,
           trailingStop,
           trailingStopPoints,
@@ -793,6 +851,32 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                   type="checkbox"
                   checked={autoBreakEven}
                   onChange={(e) => handleToggleAutoBreakEven(e.target.checked)}
+                  className="w-5 h-5 accent-indigo-500 rounded cursor-pointer shrink-0"
+                />
+              </div>
+
+              <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-950 border border-slate-800/80 hover:border-slate-700 transition">
+                <div className="pr-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-200 block">
+                      {lang === 'ro' ? 'SL la Break-Even la TP1 (80%)' : 'SL to Break-Even at TP1 (80%)'}
+                    </span>
+                    <span className={`px-1.5 py-0.2 rounded text-[9px] font-mono font-bold uppercase ${
+                      tp1PartialBe 
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' 
+                        : 'bg-slate-800 text-slate-400 border border-slate-700'
+                    }`}>
+                      {tp1PartialBe ? (lang === 'ro' ? 'Activ' : 'Active') : (lang === 'ro' ? 'Inactiv' : 'Disabled')}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 block mt-0.5">
+                    {lang === 'ro' ? 'Închide 80% la TP1, mută SL la Break-Even, restul de 20% merge spre TP2' : 'Closes 80% at TP1, moves SL to Break-Even, the remaining 20% runs to TP2'}
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={tp1PartialBe}
+                  onChange={(e) => handleToggleTp1PartialBe(e.target.checked)}
                   className="w-5 h-5 accent-indigo-500 rounded cursor-pointer shrink-0"
                 />
               </div>
@@ -1329,13 +1413,6 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                   <span className="font-bold text-emerald-300">+${calculation.tp2Profit.toFixed(2)}</span>
                 </div>
 
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400 font-sans flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-300"></span>
-                    {lang === 'ro' ? 'Profit la TP3 (1:3.5) [' + calculation.tp3Price + ']:' : 'TP3 Profit (1:3.5) [' + calculation.tp3Price + ']:'}
-                  </span>
-                  <span className="font-bold text-cyan-300">+${calculation.tp3Profit.toFixed(2)}</span>
-                </div>
               </div>
             </div>
           </div>

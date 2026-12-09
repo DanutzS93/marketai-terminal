@@ -616,22 +616,19 @@ export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?:
   const actualRisk = finalSLDist;
 
   // Calibrated Risk:Reward Ratios per Target
-  // TP1 = 1.2R and is a full close (no 70/30 scale-out, no break-even runner).
-  // Scalp (1m, 5m, 15m): TP2 = 1:2.2, TP3 = 1:3.0
-  // Swing (1h, 4h, 1D):  TP2 = 1:2.5, TP3 = 1:3.5
+  // TP1 = 1.2R. TP2 is the last target (there is no TP3 anymore).
+  // Scalp (1m, 5m, 15m): TP2 = 1:2.2
+  // Swing (1h, 4h, 1D):  TP2 = 1:2.5
   const tp1R = 1.2;
   const tp2R = isScalp ? 2.2 : 2.5;
-  const tp3R = isScalp ? 3.0 : 3.5;
 
-  let tp1: number, tp2: number, tp3: number;
+  let tp1: number, tp2: number;
   if (isBuy) {
     tp1 = Number((entry + actualRisk * tp1R).toFixed(decimals));
     tp2 = Number((entry + actualRisk * tp2R).toFixed(decimals));
-    tp3 = Number((entry + actualRisk * tp3R).toFixed(decimals));
   } else {
     tp1 = Number((entry - actualRisk * tp1R).toFixed(decimals));
     tp2 = Number((entry - actualRisk * tp2R).toFixed(decimals));
-    tp3 = Number((entry - actualRisk * tp3R).toFixed(decimals));
   }
 
   let initialOutcomeStatus = sig.outcomeStatus;
@@ -664,7 +661,6 @@ export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?:
     stopLoss: Number(sl.toFixed(decimals)),
     targetPrice1: Number(tp1.toFixed(decimals)),
     targetPrice2: Number(tp2.toFixed(decimals)),
-    targetPrice3: Number(tp3.toFixed(decimals)),
     riskRewardRatio: `1:${tp1R}`,
     outcomeStatus: initialOutcomeStatus,
     firstHitMilestone: initialFirstHit,
@@ -674,7 +670,7 @@ export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?:
   };
 
   if (updated.indicators) {
-    updated.indicators.volatility = `ATR Real (${tf}): $${tfATR} | SL: ${slATRMult || ATR_STOP_MULTIPLIER}x ATR ($${finalSLDist} pts) | TP1: 1:${tp1R} (închidere integrală) | TP2: 1:${tp2R} | TP3: 1:${tp3R}`;
+    updated.indicators.volatility = `ATR Real (${tf}): $${tfATR} | SL: ${slATRMult || ATR_STOP_MULTIPLIER}x ATR ($${finalSLDist} pts) | TP1: 1:${tp1R} | TP2: 1:${tp2R} (țintă finală)`;
   }
 
   return updated;
@@ -1439,7 +1435,7 @@ export function getOutcomeBadgeDetails(
       };
     case 'TP2_HIT':
       return {
-        label: lang === 'ro' ? 'WIN TP2 (Securizat | Țintă TP3) 🚀' : 'WIN TP2 (Secured | Target TP3) 🚀',
+        label: lang === 'ro' ? 'WIN TP2 (Țintă Finală) 🚀' : 'WIN TP2 (Final Target) 🚀',
         badgeClass: 'bg-emerald-600 text-white border-emerald-700 font-bold shadow-xs',
         icon: '🚀',
       };

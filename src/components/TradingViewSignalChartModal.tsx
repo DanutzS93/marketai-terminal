@@ -1335,11 +1335,6 @@ export const TradingViewSignalChartModal: React.FC<TradingViewSignalChartModalPr
                         <span className="text-teal-400 font-black">${formatSignalPrice(tp2Price, signal.instrumentId, signal.symbol)}</span>
                       </div>
 
-                      <div className="flex items-center justify-between p-2 rounded bg-green-950/40 border border-green-800/40">
-                        <span className="text-green-300 font-bold">🎯 TP3 ({lang === 'ro' ? 'Maxim' : 'Maximum'}):</span>
-                        <span className="text-green-400 font-black">${formatSignalPrice(tp3Price, signal.instrumentId, signal.symbol)}</span>
-                      </div>
-
                       {signal.keyLevels?.poc && (
                         <div className="flex items-center justify-between p-2 rounded bg-amber-950/40 border border-amber-800/40">
                           <span className="text-amber-300 font-bold">📊 Point of Control (POC):</span>

@@ -306,7 +306,6 @@ function resolveSignalForInstrument(
   let stopLoss: number;
   let targetPrice1: number;
   let targetPrice2: number;
-  let targetPrice3: number;
   let signalType: 'BUY' | 'SELL';
   let execType: 'BUY LIMIT' | 'SELL LIMIT';
 
@@ -316,16 +315,14 @@ function resolveSignalForInstrument(
     stopLoss = support > 0 && support < price ? support : round(price * 0.996);
     const slDist = Math.max(price - stopLoss, price * 0.002);
     targetPrice1 = resistance > price ? resistance : round(price + slDist * 1.6);
-    targetPrice2 = round(price + (targetPrice1 - price) * 1.6);
-    targetPrice3 = round(price + (targetPrice1 - price) * 2.2);
+    targetPrice2 = round(price + (targetPrice1 - price) * 2.2);
   } else {
     signalType = 'SELL';
     execType = 'SELL LIMIT';
     stopLoss = resistance > price ? resistance : round(price * 1.004);
     const slDist = Math.max(stopLoss - price, price * 0.002);
     targetPrice1 = support < price && support > 0 ? support : round(price - slDist * 1.6);
-    targetPrice2 = round(price - (price - targetPrice1) * 1.6);
-    targetPrice3 = round(price - (price - targetPrice1) * 2.2);
+    targetPrice2 = round(price - (price - targetPrice1) * 2.2);
   }
 
   const riskDist = Math.abs(entryPrice - stopLoss);
@@ -368,7 +365,6 @@ function resolveSignalForInstrument(
     stopLoss,
     targetPrice1,
     targetPrice2,
-    targetPrice3,
     riskRewardRatio: rrRatio,
     confidencePercent: 68,
     status: 'ACTIVE',

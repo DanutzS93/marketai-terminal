@@ -1,4 +1,4 @@
-export const MT5_EA_VERSION = '4.96';
+export const MT5_EA_VERSION = '4.97';
 
 export function getMql5EaCode(
   mt5Endpoint: string,
@@ -47,7 +47,8 @@ input int      InpMaxTradesPerDay       = 50;             // Max Trades allowed 
 input int      InpMaxTradesPerSymbol    = 50;             // Max Concurrent trades per symbol
 
 input group "=== [5] Position Management & Smart Trailing ==="
-input bool     InpAutoBreakEven         = true;           // Auto close 100% of the position at TP1 (1.2R full close)
+input bool     InpAutoBreakEven         = true;           // Close 100% of the position at TP1 (1.2R full close)
+input bool     InpTp1PartialBe          = false;          // At TP1: close 80%, move SL to Break-Even, let the rest run to TP2
 input bool     InpSmartTrailingStop     = false;          // Dynamic Trailing Stop to lock in running trend profits (distance comes from the web Risk page)
 
 //+------------------------------------------------------------------+
@@ -152,6 +153,7 @@ double liveDailyProfitTarget  = 5000.0;
 int    liveMaxTradesPerDay    = 50;
 int    liveMaxTradesPerSymbol = 50;
 bool   liveAutoBreakEven      = false;
+bool   liveTp1PartialBe       = false;
 bool   liveTrailingStop       = false;
 bool   liveStopTradingOnLoss  = false;
 double liveTrailDistancePrice  = 0.0;   // Distance in PRICE units, sent by the risk page settings
@@ -816,6 +818,9 @@ void UpdateRiskRulesFromJson(string json)
    
    string autoBreakEvenStr = ExtractJsonNestedValue(json, "riskRules", "autoBreakEven");
    if(autoBreakEvenStr != "") liveAutoBreakEven = (autoBreakEvenStr == "true");
+
+   string tp1PartialBeStr = ExtractJsonNestedValue(json, "riskRules", "tp1PartialBe");
+   if(tp1PartialBeStr != "") liveTp1PartialBe = (tp1PartialBeStr == "true");
    
    string trailingStopStr = ExtractJsonNestedValue(json, "riskRules", "trailingStop");
    if(trailingStopStr != "") liveTrailingStop = (trailingStopStr == "true");
@@ -860,7 +865,7 @@ void UpdateChartHUD()
                 " Trades Today      : " + IntegerToString(todayTrades) + " / " + IntegerToString(liveMaxTradesPerDay) + " Max\\n" +
                 " Symbol Positions  : " + IntegerToString(symTrades) + " / " + IntegerToString(liveMaxTradesPerSymbol) + " Max (" + targetSymbol + ")\\n" +
                 " Risk Per Trade    : " + DoubleToString(liveRiskPercent, 1) + "% (" + (InpUseDynamicLot ? "Dynamic Lot Size" : "Fixed Lot") + ")\\n" +
-                " Auto Break-Even   : " + (liveAutoBreakEven ? "ACTIV (Inchide 100% din pozitie la TP1)" : "DEZACTIVAT") + "\\n" +
+                " TP1 Management    : " + (liveTp1PartialBe ? "80% INCHIS + SL LA BE (runner spre TP2)" : (liveAutoBreakEven ? "INCHIDE 100% LA TP1" : "DEZACTIVAT")) + "\\n" +
                 " Smart Trailing    : " + (liveTrailingStop ? "ACTIVE" : "DISABLED") + "\\n" +
                 " Stop On Loss      : " + (liveStopTradingOnLoss ? "ACTIVE (blocks new trades while day is negative)" : "DISABLED") + "\\n" +
                 "-------------------------------------------------------\\n" +
@@ -885,6 +890,7 @@ int OnInit()
    liveMaxTradesPerDay    = InpMaxTradesPerDay;
    liveMaxTradesPerSymbol = InpMaxTradesPerSymbol;
    liveAutoBreakEven      = InpAutoBreakEven;
+   liveTp1PartialBe       = InpTp1PartialBe;
    liveTrailingStop       = InpSmartTrailingStop;
    liveStopTradingOnLoss  = false;
 
@@ -2649,6 +2655,8 @@ void FetchAndExecuteSignals()
          // DYNAMIC LOT SIZE CALCULATION BASED ON % RISK & REAL SL DISTANCE
          double tradePrice = (entry > 0) ? entry : (isSell ? bid : ask);
          double finalLot = CalculateLotSize(targetSymbol, tradePrice, sl, liveRiskPercent);
+         // Partial TP1 mode: the broker TP is TP2, so the EA itself closes 80% at TP1 and trails the rest
+         double orderTp = (liveTp1PartialBe && tp2 > 0) ? tp2 : tp1;
          
          bool orderSuccess = false;
          string orderComment = sigId;
@@ -2661,19 +2669,19 @@ void FetchAndExecuteSignals()
             trade.SetTypeFilling(ORDER_FILLING_RETURN);
             if(StringFind(orderExecAction, "BUY_LIMIT") != -1)
             {
-               orderSuccess = trade.BuyLimit(finalLot, entry, targetSymbol, sl, tp1, ORDER_TIME_GTC, 0, orderComment);
+               orderSuccess = trade.BuyLimit(finalLot, entry, targetSymbol, sl, orderTp, ORDER_TIME_GTC, 0, orderComment);
             }
             else if(StringFind(orderExecAction, "SELL_LIMIT") != -1)
             {
-               orderSuccess = trade.SellLimit(finalLot, entry, targetSymbol, sl, tp1, ORDER_TIME_GTC, 0, orderComment);
+               orderSuccess = trade.SellLimit(finalLot, entry, targetSymbol, sl, orderTp, ORDER_TIME_GTC, 0, orderComment);
             }
             else if(StringFind(orderExecAction, "BUY_STOP") != -1)
             {
-               orderSuccess = trade.BuyStop(finalLot, entry, targetSymbol, sl, tp1, ORDER_TIME_GTC, 0, orderComment);
+               orderSuccess = trade.BuyStop(finalLot, entry, targetSymbol, sl, orderTp, ORDER_TIME_GTC, 0, orderComment);
             }
             else if(StringFind(orderExecAction, "SELL_STOP") != -1)
             {
-               orderSuccess = trade.SellStop(finalLot, entry, targetSymbol, sl, tp1, ORDER_TIME_GTC, 0, orderComment);
+               orderSuccess = trade.SellStop(finalLot, entry, targetSymbol, sl, orderTp, ORDER_TIME_GTC, 0, orderComment);
             }
          }
 
@@ -2704,17 +2712,17 @@ void FetchAndExecuteSignals()
             }
             finalLot = CalculateLotSize(targetSymbol, execPrice, sl, liveRiskPercent);
             if(isSell)
-               orderSuccess = trade.Sell(finalLot, targetSymbol, 0.0, sl, tp1, orderComment);
+               orderSuccess = trade.Sell(finalLot, targetSymbol, 0.0, sl, orderTp, orderComment);
             else
-               orderSuccess = trade.Buy(finalLot, targetSymbol, 0.0, sl, tp1, orderComment);
+               orderSuccess = trade.Buy(finalLot, targetSymbol, 0.0, sl, orderTp, orderComment);
          }
          else if(!isPendingOrder)
          {
             SetupTradeFillingMode(targetSymbol);
             if(isSell)
-               orderSuccess = trade.Sell(finalLot, targetSymbol, 0.0, sl, tp1, orderComment);
+               orderSuccess = trade.Sell(finalLot, targetSymbol, 0.0, sl, orderTp, orderComment);
             else
-               orderSuccess = trade.Buy(finalLot, targetSymbol, 0.0, sl, tp1, orderComment);
+               orderSuccess = trade.Buy(finalLot, targetSymbol, 0.0, sl, orderTp, orderComment);
          }
 
          // Fallback 2: ECN Market Execution restriction (broker does not accept SL/TP on initial market order)
@@ -2761,7 +2769,7 @@ void FetchAndExecuteSignals()
                   ulong pTicket = PositionGetTicket(p);
                   if(pTicket > 0 && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber && PositionGetString(POSITION_SYMBOL) == targetSymbol)
                   {
-                     if(trade.PositionModify(pTicket, sl, tp1))
+                     if(trade.PositionModify(pTicket, sl, orderTp))
                      {
                         Print("[MarketAI] SL (", sl, ") și TP3 (", tp3, ") aplicate cu succes prin PositionModify pe poziția #", pTicket);
                      }
@@ -2966,10 +2974,67 @@ void ManageActivePositions()
          bool isTp1Reached = (currentPrice >= thisTp1 && thisTp1 > (openPrice + minDistance));
          bool isSlAlreadyBE = (currentSL >= openPrice);
 
+         // 1a. TP1 PARTIAL CLOSE (80% closed at TP1, SL to Break-Even, the remaining 20% runs to TP2)
+         if(liveTp1PartialBe && isInProfit && isTp1Reached && !thisTp1Hit)
+         {
+            double minLotP = SymbolInfoDouble(posSym, SYMBOL_VOLUME_MIN);
+            double stepLotP = SymbolInfoDouble(posSym, SYMBOL_VOLUME_STEP);
+            double closeLot = NormalizeDouble(volume * 0.8, volDigits);
+            if(stepLotP > 0) closeLot = NormalizeDouble(MathFloor(closeLot / stepLotP) * stepLotP, volDigits);
+            double runnerLot = NormalizeDouble(volume - closeLot, volDigits);
+            if(closeLot < minLotP || runnerLot < minLotP)
+            {
+               // Position too small to split: close it full instead of leaving a partial that cannot run
+               closeLot = volume;
+               runnerLot = 0.0;
+            }
+
+            bool partialOk = false;
+            if(closeLot >= minLotP)
+               partialOk = ClosePositionPartialSafe(ticket, closeLot, posSym);
+
+            if(partialOk)
+            {
+               Print("[MarketAI TP1] TP1 atins la ", currentPrice, "! S-a inchis 80% (", closeLot, " loturi din ", volume, "). Restul de ", runnerLot, " loturi merge spre TP2 cu SL la Break-Even.");
+            }
+            else
+            {
+               Print("[MarketAI TP1 AVERTISMENT] Inchiderea partiala de 80% a esuat pe pozitia #", ticket, ". Se va reincerca la urmatorul tick.");
+            }
+
+            if(partialOk || isSlAlreadyBE)
+            {
+               // SL to Break-Even (+2 points) and TP moved to TP2 for the runner
+               if(runnerLot >= minLotP && thisTp2 > (openPrice + minDistance))
+               {
+                  double beSL = NormalizeDouble(openPrice + 2 * point, digits);
+                  if(tickSize > 0) beSL = NormalizeDouble(MathFloor(beSL / tickSize) * tickSize, digits);
+                  if(beSL > currentSL && beSL <= (bid - minDistance))
+                  {
+                     if(trade.PositionModify(ticket, beSL, thisTp2))
+                     {
+                        Print("[MarketAI BE] SL mutat la Break-Even (", beSL, ") si TP la TP2 (", thisTp2, ") pe pozitia #", ticket);
+                     }
+                     else
+                     {
+                        Print("[MarketAI BE AVERTISMENT] Nu s-a putut muta SL la Break-Even pe pozitia #", ticket, " (Cod: ", trade.ResultRetcode(), ")");
+                     }
+                  }
+               }
+
+               if(tIdx >= 0) trackedTrades[tIdx].tp1Hit = true;
+               tp1Hit = true;
+               Sleep(100);
+               double exitPrP = 0.0;
+               double currentRealizedP = GetRealizedProfitForPosition(posId, exitPrP);
+               SendTradeUpdate(thisSigId, "RUNNING", "TP1_HIT", "TP1_PARTIAL_BE", currentRealizedP, currentPrice);
+            }
+         }
+
          // 1. TP1 FULL CLOSE (100% of the position at 1.2R - no 70/30 scale-out, no BE runner)
          if(isInProfit && isTp1Reached && !thisTp1Hit)
          {
-            if(liveAutoBreakEven)
+            if(liveAutoBreakEven && !liveTp1PartialBe)
             {
                double minLot = SymbolInfoDouble(posSym, SYMBOL_VOLUME_MIN);
                double targetCloseLot = NormalizeDouble(volume, volDigits); // TP1 = full close
@@ -3063,10 +3128,67 @@ void ManageActivePositions()
          bool isTp1Reached = (currentPrice <= thisTp1 && thisTp1 < (openPrice - minDistance));
          bool isSlAlreadyBE = (currentSL > 0 && currentSL <= openPrice);
 
+         // 1a. TP1 PARTIAL CLOSE (80% closed at TP1, SL to Break-Even, the remaining 20% runs to TP2)
+         if(liveTp1PartialBe && isInProfit && isTp1Reached && !thisTp1Hit)
+         {
+            double minLotP = SymbolInfoDouble(posSym, SYMBOL_VOLUME_MIN);
+            double stepLotP = SymbolInfoDouble(posSym, SYMBOL_VOLUME_STEP);
+            double closeLot = NormalizeDouble(volume * 0.8, volDigits);
+            if(stepLotP > 0) closeLot = NormalizeDouble(MathFloor(closeLot / stepLotP) * stepLotP, volDigits);
+            double runnerLot = NormalizeDouble(volume - closeLot, volDigits);
+            if(closeLot < minLotP || runnerLot < minLotP)
+            {
+               // Position too small to split: close it full instead of leaving a partial that cannot run
+               closeLot = volume;
+               runnerLot = 0.0;
+            }
+
+            bool partialOk = false;
+            if(closeLot >= minLotP)
+               partialOk = ClosePositionPartialSafe(ticket, closeLot, posSym);
+
+            if(partialOk)
+            {
+               Print("[MarketAI TP1] TP1 atins la ", currentPrice, "! S-a inchis 80% (", closeLot, " loturi din ", volume, "). Restul de ", runnerLot, " loturi merge spre TP2 cu SL la Break-Even.");
+            }
+            else
+            {
+               Print("[MarketAI TP1 AVERTISMENT] Inchiderea partiala de 80% a esuat pe pozitia #", ticket, ". Se va reincerca la urmatorul tick.");
+            }
+
+            if(partialOk || isSlAlreadyBE)
+            {
+               // SL to Break-Even (-2 points) and TP moved to TP2 for the runner
+               if(runnerLot >= minLotP && thisTp2 > 0 && thisTp2 < (openPrice - minDistance))
+               {
+                  double beSL = NormalizeDouble(openPrice - 2 * point, digits);
+                  if(tickSize > 0) beSL = NormalizeDouble(MathCeil(beSL / tickSize) * tickSize, digits);
+                  if((currentSL == 0 || beSL < currentSL) && beSL >= (ask + minDistance))
+                  {
+                     if(trade.PositionModify(ticket, beSL, thisTp2))
+                     {
+                        Print("[MarketAI BE] SL mutat la Break-Even (", beSL, ") si TP la TP2 (", thisTp2, ") pe pozitia #", ticket);
+                     }
+                     else
+                     {
+                        Print("[MarketAI BE AVERTISMENT] Nu s-a putut muta SL la Break-Even pe pozitia #", ticket, " (Cod: ", trade.ResultRetcode(), ")");
+                     }
+                  }
+               }
+
+               if(tIdx >= 0) trackedTrades[tIdx].tp1Hit = true;
+               tp1Hit = true;
+               Sleep(100);
+               double exitPrP = 0.0;
+               double currentRealizedP = GetRealizedProfitForPosition(posId, exitPrP);
+               SendTradeUpdate(thisSigId, "RUNNING", "TP1_HIT", "TP1_PARTIAL_BE", currentRealizedP, currentPrice);
+            }
+         }
+
          // 1. TP1 FULL CLOSE (100% of the position at 1.2R - no 70/30 scale-out, no BE runner)
          if(isInProfit && isTp1Reached && !thisTp1Hit)
          {
-            if(liveAutoBreakEven)
+            if(liveAutoBreakEven && !liveTp1PartialBe)
             {
                double minLot = SymbolInfoDouble(posSym, SYMBOL_VOLUME_MIN);
                double targetCloseLot = NormalizeDouble(volume, volDigits); // TP1 = full close

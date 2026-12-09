@@ -354,16 +354,14 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
               </div>
 
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 col-span-2 sm:col-span-2 backdrop-blur-md">
-                <span className="text-[11px] text-emerald-300 font-bold block">{lang === 'ro' ? 'Ținte Take Profit (TP1 / TP2 / TP3)' : 'Take Profit Targets'}</span>
+                <span className="text-[11px] text-emerald-300 font-bold block">{lang === 'ro' ? 'Ținte Take Profit (TP1 / TP2)' : 'Take Profit Targets (TP1 / TP2)'}</span>
                 <div className="flex items-center gap-3 mt-1 font-mono font-bold text-emerald-300 text-sm">
                   <span>TP1: ${formatSignalPrice(signal.targetPrice1, signal.instrumentId, signal.symbol)}</span>
                   <span className="text-emerald-500/50">•</span>
                   <span>TP2: ${formatSignalPrice(signal.targetPrice2, signal.instrumentId, signal.symbol)}</span>
-                  <span className="text-emerald-500/50">•</span>
-                  <span className="text-emerald-200">TP3: ${formatSignalPrice(signal.targetPrice3, signal.instrumentId, signal.symbol)}</span>
                 </div>
                 <span className="text-[10px] text-emerald-400/90 font-medium block mt-0.5">
-                  {lang === 'ro' ? 'TP1 închide integral poziția (1.2R)' : 'TP1 closes the full position (1.2R)'}
+                  {lang === 'ro' ? 'TP1 închide integral poziția (1.2R). TP2 este ținta finală.' : 'TP1 closes the full position (1.2R). TP2 is the final target.'}
                 </span>
               </div>
             </div>
@@ -377,8 +375,7 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
                     if (riskAmt <= 0) return signal.riskRewardRatio;
                     const r1 = (Math.abs(signal.targetPrice1 - signal.entryPrice) / riskAmt).toFixed(1);
                     const r2 = (Math.abs(signal.targetPrice2 - signal.entryPrice) / riskAmt).toFixed(1);
-                    const r3 = (Math.abs(signal.targetPrice3 - signal.entryPrice) / riskAmt).toFixed(1);
-                    return `1:${r1} (TP1) • 1:${r2} (TP2) • 1:${r3} (TP3)`;
+                    return `1:${r1} (TP1) • 1:${r2} (TP2)`;
                   })()}
                 </strong>
               </div>

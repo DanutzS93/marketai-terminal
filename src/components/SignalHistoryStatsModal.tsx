@@ -210,16 +210,6 @@ export const SignalHistoryStatsModal: React.FC<SignalHistoryStatsModalProps> = (
               </span>
             </div>
 
-            {/* TP3 Max */}
-            <div className="bg-indigo-500/10 p-3.5 rounded-xl border border-indigo-400/25 backdrop-blur-md">
-              <span className="text-[10px] text-indigo-300 font-bold uppercase tracking-wider block font-mono">
-                TP3 Max 💎
-              </span>
-              <span className="text-2xl font-black font-mono text-indigo-300 block my-1">{tp3Count}</span>
-              <span className="text-[10px] text-indigo-400/80 font-medium block">
-                {lang === 'ro' ? 'Profit maxim' : 'Max profit hit'}
-              </span>
-            </div>
 
             {/* Manual Profit */}
             <div className="bg-emerald-500/15 p-3.5 rounded-xl border border-emerald-500/30 backdrop-blur-md">
@@ -333,7 +323,6 @@ export const SignalHistoryStatsModal: React.FC<SignalHistoryStatsModalProps> = (
                 <option value="WIN">{lang === 'ro' ? 'Toate Câștigurile (Wins)' : 'All Wins (Profit)'}</option>
                 <option value="BREAKEVEN">BreakEven (TP1 Atins)</option>
                 <option value="TP2">TP 2 Atins</option>
-                <option value="TP3">TP 3 Max Atins</option>
                 <option value="MANUAL_PROFIT">{lang === 'ro' ? 'Închis Manual (Profit)' : 'Closed Manually (Profit)'}</option>
                 <option value="LOSS">{lang === 'ro' ? 'Toate Pierderile (Losses)' : 'All Losses'}</option>
                 <option value="RUNNING">{lang === 'ro' ? 'În Derulare' : 'Running'}</option>
@@ -409,7 +398,7 @@ export const SignalHistoryStatsModal: React.FC<SignalHistoryStatsModalProps> = (
                           <div className="text-[11px]">
                             <span>TP1: ${sig.targetPrice1}</span>
                             <div className="text-[10px] text-slate-400 font-normal">
-                              TP2: ${sig.targetPrice2} | TP3: ${sig.targetPrice3}
+                              TP2: ${sig.targetPrice2}
                             </div>
                           </div>
                         </td>

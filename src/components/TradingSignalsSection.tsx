@@ -182,7 +182,6 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
   const {
     tp1Count,
     tp2Count,
-    tp3Count,
     manualProfitCount,
     slHitCount,
     manualLossCount,
@@ -482,17 +481,6 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
             <span className="text-2xl font-black font-mono text-white block my-1">{tp2Count}</span>
             <span className="text-[11px] text-emerald-300 font-medium font-mono block">
               {signals.length > 0 ? ((tp2Count / signals.length) * 100).toFixed(0) : 0}% {lang === 'ro' ? 'din total' : 'of total'}
-            </span>
-          </div>
-
-          {/* TP3 Count */}
-          <div className="liquid-indigo p-3.5 rounded-xl border border-indigo-500/40 shadow-md backdrop-blur-md">
-            <span className="text-[10px] text-indigo-300 uppercase font-bold tracking-wider block font-mono">
-              Take Profit 3 (TP3 Max)
-            </span>
-            <span className="text-2xl font-black font-mono text-white block my-1">{tp3Count}</span>
-            <span className="text-[11px] text-indigo-300 font-medium font-mono block">
-              {signals.length > 0 ? ((tp3Count / signals.length) * 100).toFixed(0) : 0}% {lang === 'ro' ? 'din total' : 'of total'}
             </span>
           </div>
 
@@ -830,7 +818,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                 } else if (status === 'TP2_HIT') {
                   return (
                     <span className="text-emerald-300 bg-emerald-950/60 px-3 py-1 rounded-lg border border-emerald-400 font-medium flex items-center gap-1.5">
-                      🚀 <b>{lang === 'ro' ? 'WIN TP2 Atins (Țintă TP3)' : 'WIN TP2 Hit (Target TP3)'}</b>: {lang === 'ro' ? `Tranzacție câștigătoare la TP2 ($${featuredSignal.targetPrice2}). Țintă deschisă spre TP3.` : `Winning trade at TP2 ($${featuredSignal.targetPrice2}). Target open to TP3.`}
+                      🚀 <b>{lang === 'ro' ? 'WIN TP2 Atins (Țintă Finală)' : 'WIN TP2 Hit (Final Target)'}</b>: {lang === 'ro' ? `Tranzacție câștigătoare la TP2 ($${featuredSignal.targetPrice2}). Ținta finală a fost atinsă.` : `Winning trade at TP2 ($${featuredSignal.targetPrice2}). The final target was reached.`}
                     </span>
                   );
                 } else if (status === 'TP3_HIT') {
@@ -1331,7 +1319,6 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                   <div className="col-span-2 pt-1 border-t border-white/10 flex flex-wrap justify-between gap-1 text-[11px] text-emerald-400 font-bold">
                     <span>TP1: ${formatSignalPrice(sig.targetPrice1, sig.instrumentId, sig.symbol)}</span>
                     <span>TP2: ${formatSignalPrice(sig.targetPrice2, sig.instrumentId, sig.symbol)}</span>
-                    <span>TP3: ${formatSignalPrice(sig.targetPrice3, sig.instrumentId, sig.symbol)}</span>
                   </div>
                 </div>
 
@@ -1515,8 +1502,6 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                         </span>
                         <div className="flex items-center gap-1.5 text-slate-400 text-[9.5px] mt-0.5">
                           <span>TP2: ${formatSignalPrice(sig.targetPrice2, sig.instrumentId, sig.symbol)}</span>
-                          <span className="text-slate-600">•</span>
-                          <span>TP3: ${formatSignalPrice(sig.targetPrice3, sig.instrumentId, sig.symbol)}</span>
                         </div>
                       </div>
                     </td>
@@ -1531,8 +1516,6 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                           .replace(' (Trade Closed)', '')
                           .replace(' (Poziție Închisă 1.2R)', '')
                           .replace(' (Position Closed at 1.2R)', '')
-                          .replace(' (Securizat | Țintă TP3)', '')
-                          .replace(' (Secured | Target TP3)', '')
                           .replace(' (+TP1)', '')
                           .replace(' (+TP2)', '')
                           .replace(' (+TP3 Max)', '')

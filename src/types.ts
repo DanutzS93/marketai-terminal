@@ -86,7 +86,8 @@ export interface TradingSignal {
   stopLoss: number;
   targetPrice1: number;
   targetPrice2: number;
-  targetPrice3: number;
+  // Legacy only: new signals have just TP1 and TP2. Old records still carry a TP3 value.
+  targetPrice3?: number;
   riskRewardRatio: string;
   confidencePercent: number;
   status: 'ACTIVE' | 'RUNNING' | 'TARGET_HIT' | 'EXPIRED' | 'CANCELLED' | 'CLOSED';
@@ -258,6 +259,7 @@ export interface UserProfile {
     minRiskReward?: number;
     tp1ScaleOut?: number;
     autoBreakEven?: boolean;
+    tp1PartialBe?: boolean;
     stopTradingOnLoss?: boolean;
     trailingStop?: boolean;
     trailingStopPoints?: number;

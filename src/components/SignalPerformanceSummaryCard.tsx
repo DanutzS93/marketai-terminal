@@ -356,10 +356,6 @@ export const SignalPerformanceSummaryCard: React.FC<SignalPerformanceSummaryCard
                 <span className="text-slate-400 font-medium text-[11px]">TP2 (Expansion):</span>
                 <span className="font-mono font-bold text-emerald-400">{tp2Count}</span>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-slate-400 font-medium text-[11px]">TP3 (Runner):</span>
-                <span className="font-mono font-bold text-emerald-400">{tp3Count}</span>
-              </div>
             </div>
             <div className="text-[10px] text-slate-400 font-medium pt-1.5 border-t border-white/10 flex items-center gap-1 font-mono">
               <CheckCircle2 className="w-3 h-3 text-emerald-400" />

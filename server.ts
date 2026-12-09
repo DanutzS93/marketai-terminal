@@ -769,6 +769,7 @@ function formatUserForClient(u: StoredUser) {
       maxTradesPerSymbol: (u.riskSettings.maxTradesPerSymbol === 3 || !u.riskSettings.maxTradesPerSymbol) ? 50 : u.riskSettings.maxTradesPerSymbol,
       minSignalScore: typeof u.riskSettings.minSignalScore === 'number' ? u.riskSettings.minSignalScore : 75,
       autoBreakEven: typeof u.riskSettings.autoBreakEven === 'boolean' ? u.riskSettings.autoBreakEven : false,
+      tp1PartialBe: typeof u.riskSettings.tp1PartialBe === 'boolean' ? u.riskSettings.tp1PartialBe : false,
       trailingStop: typeof u.riskSettings.trailingStop === 'boolean' ? u.riskSettings.trailingStop : false,
       trailingStopPoints: typeof u.riskSettings.trailingStopPoints === 'number' ? u.riskSettings.trailingStopPoints : 50,
       trailingStopBaseAsset: u.riskSettings.trailingStopBaseAsset || 'NASDAQ',
@@ -785,6 +786,7 @@ function formatUserForClient(u: StoredUser) {
       maxTradesPerSymbol: 50,
       minSignalScore: 75,
       autoBreakEven: false,
+      tp1PartialBe: false,
       trailingStop: false,
       trailingStopPoints: 50,
       trailingStopBaseAsset: 'NASDAQ',
@@ -6528,21 +6530,18 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
 
   // Calibrated Risk:Reward Ratios per Target
   // TP1 = 1.2R and is a full close (no 70/30 scale-out, no break-even runner).
-  // Scalp (1m, 5m, 15m): TP2 = 1:2.2, TP3 = 1:3.0
-  // Swing (1h, 4h, 1D):  TP2 = 1:2.5, TP3 = 1:3.5
+  // Scalp (1m, 5m, 15m): TP2 = 1:2.2 (last target)
+  // Swing (1h, 4h, 1D):  TP2 = 1:2.5 (last target)
   const tp1R = 1.2;
   const tp2R = isScalp ? 2.2 : 2.5;
-  const tp3R = isScalp ? 3.0 : 3.5;
 
-  let tp1: number, tp2: number, tp3: number;
+  let tp1: number, tp2: number;
   if (isBuy) {
     tp1 = Number((entry + actualRisk * tp1R).toFixed(decimals));
     tp2 = Number((entry + actualRisk * tp2R).toFixed(decimals));
-    tp3 = Number((entry + actualRisk * tp3R).toFixed(decimals));
   } else {
     tp1 = Number((entry - actualRisk * tp1R).toFixed(decimals));
     tp2 = Number((entry - actualRisk * tp2R).toFixed(decimals));
-    tp3 = Number((entry - actualRisk * tp3R).toFixed(decimals));
   }
 
   const isMarket = execType === 'BUY MARKET' || execType === 'SELL MARKET' || (execType as string).toUpperCase().includes('MARKET');
@@ -6577,7 +6576,6 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
     stopLoss: Number(sl.toFixed(decimals)),
     targetPrice1: Number(tp1.toFixed(decimals)),
     targetPrice2: Number(tp2.toFixed(decimals)),
-    targetPrice3: Number(tp3.toFixed(decimals)),
     riskRewardRatio: `1:${tp1R}`,
     outcomeStatus: initialOutcomeStatus,
     firstHitMilestone: initialFirstHit,
@@ -6599,7 +6597,7 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
   };
 
   if (updated.indicators) {
-    updated.indicators.volatility = `ATR Real (${tf}): $${tfATR} | SL: ${slATRMult || 1.6}x ATR ($${finalSLDist} pts) | TP1: 1:${tp1R} (închidere integrală) | TP2: 1:${tp2R} | TP3: 1:${tp3R}`;
+    updated.indicators.volatility = `ATR Real (${tf}): $${tfATR} | SL: ${slATRMult || 1.6}x ATR ($${finalSLDist} pts) | TP1: 1:${tp1R} | TP2: 1:${tp2R} (țintă finală)`;
   }
 
   return updated;
@@ -6757,7 +6755,6 @@ Anchor Stop Loss and Take Profit levels directly to live market volatility (Time
 - Stop Loss (SL): 1.6x ATR from Entry ($${(currentTfATR * 1.6).toFixed(decimals)} pts). You may widen it to sit just beyond the nearest key support/resistance, but it must NEVER be wider than 1.6x ATR.
 - Take Profit 1 (TP1): 1.2R from Entry ($${(currentTfATR * 1.92).toFixed(decimals)} pts). TP1 is a FULL CLOSE of the whole position (no partial scale-out, no break-even runner).
 - Take Profit 2 (TP2): 2.5R from Entry ($${(currentTfATR * 4.0).toFixed(decimals)} pts)
-- Take Profit 3 (TP3): 3.5R from Entry ($${(currentTfATR * 5.6).toFixed(decimals)} pts)
 
 KEY ZONES & ORDER EXECUTION TYPE MANDATE (CRITICAL):
 The current live market price is EXACTLY $${quote.price}.
@@ -6805,7 +6802,6 @@ Generate valid JSON output:
   "stopLoss": number,
   "targetPrice1": number,
   "targetPrice2": number,
-  "targetPrice3": number,
   "riskRewardRatio": "1:1.2",
   "confidencePercent": number between 66 and 96 calculated dynamically based on RSI, MACD, and EMA alignment,
   "summaryRo": "Rezumat executiv în limba română de 1-2 propoziții concise precizând prețul de piață ($${quote.price}) și tipul de ordin.",
@@ -6897,7 +6893,6 @@ Generate valid JSON output:
           stopLoss: parsedData.stopLoss || Number((signalType.includes('BUY') ? entryPrice - slDist : entryPrice + slDist).toFixed(decimals)),
           targetPrice1: parsedData.targetPrice1 || Number((signalType.includes('BUY') ? entryPrice + slDist * 1.2 : entryPrice - slDist * 1.2).toFixed(decimals)),
           targetPrice2: parsedData.targetPrice2 || Number((signalType.includes('BUY') ? entryPrice + slDist * 2.5 : entryPrice - slDist * 2.5).toFixed(decimals)),
-          targetPrice3: parsedData.targetPrice3 || Number((signalType.includes('BUY') ? entryPrice + slDist * 3.5 : entryPrice - slDist * 3.5).toFixed(decimals)),
           riskRewardRatio: parsedData.riskRewardRatio || '1:1.2',
           confidencePercent: (parsedData.confidencePercent && parsedData.confidencePercent >= 60 && parsedData.confidencePercent <= 98)
             ? parsedData.confidencePercent
@@ -7153,7 +7148,6 @@ function buildDeterministicSignal(
   const sl = Number((isBuy ? entry - slDist : entry + slDist).toFixed(decimals));
   const tp1 = Number((isBuy ? entry + slDist * 1.2 : entry - slDist * 1.2).toFixed(decimals));
   const tp2 = Number((isBuy ? entry + slDist * 2.2 : entry - slDist * 2.2).toFixed(decimals));
-  const tp3 = Number((isBuy ? entry + slDist * 3.0 : entry - slDist * 3.0).toFixed(decimals));
 
   let titleRo = `Semnal ${executionType} (${quote.symbol})`;
   let titleEn = `Live ${executionType} Signal (${quote.symbol})`;
@@ -7205,7 +7199,6 @@ function buildDeterministicSignal(
     stopLoss: sl,
     targetPrice1: tp1,
     targetPrice2: tp2,
-    targetPrice3: tp3,
     riskRewardRatio: '1:1.2',
     confidencePercent: calculateDynamicConfidenceScore(quote, action, timeframe),
     status: 'ACTIVE' as const,
@@ -8200,11 +8193,9 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     const stopLoss = Number(s.stopLoss) || 0;
     const tp1 = Number(s.targetPrice1) || 0;
     const tp2 = Number(s.targetPrice2) || 0;
-    const tp3 = Number(s.targetPrice3) || 0;
     const slDist = Math.abs(entryPrice - stopLoss);
     const tp1Dist = Math.abs(tp1 - entryPrice);
     const tp2Dist = Math.abs(tp2 - entryPrice);
-    const tp3Dist = Math.abs(tp3 - entryPrice);
 
     return {
       signal_id: s.id || `SIG-${Math.floor(Math.random() * 90000 + 10000)}`,
@@ -8215,11 +8206,9 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
       sl: stopLoss,
       tp1: tp1,
       tp2: tp2,
-      tp3: tp3,
       sl_dist: slDist,
       tp1_dist: tp1Dist,
       tp2_dist: tp2Dist,
-      tp3_dist: tp3Dist,
       expiration: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
       status: 'ACTIVE',
     };
@@ -8248,6 +8237,7 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     maxTradesPerSymbol: typeof userRisk.maxTradesPerSymbol === 'number' && userRisk.maxTradesPerSymbol !== 3 ? userRisk.maxTradesPerSymbol : 50,
     minSignalScore: typeof userRisk.minSignalScore === 'number' ? userRisk.minSignalScore : 75,
     autoBreakEven: typeof userRisk.autoBreakEven === 'boolean' ? userRisk.autoBreakEven : false,
+    tp1PartialBe: typeof userRisk.tp1PartialBe === 'boolean' ? userRisk.tp1PartialBe : false,
     trailingStop: typeof userRisk.trailingStop === 'boolean' ? userRisk.trailingStop : false,
     trailingStopPoints: typeof userRisk.trailingStopPoints === 'number' ? userRisk.trailingStopPoints : 50,
     trailingStopBaseAsset: userRisk.trailingStopBaseAsset || 'NASDAQ',
@@ -9754,7 +9744,6 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
     const stopLoss = Number(s.stopLoss) || 0;
     const tp1 = Number(s.targetPrice1) || 0;
     const tp2 = Number(s.targetPrice2) || 0;
-    const tp3 = Number(s.targetPrice3) || 0;
 
     const stopDistance = Math.abs(entryPrice - stopLoss);
     const stopLossTicks = tickSize > 0 ? Math.round(stopDistance / tickSize) : 0;
@@ -9776,7 +9765,6 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
       sl: stopLoss,
       tp1,
       tp2,
-      tp3,
       stopLossTicks,
       takeProfitTicks,
       confidence: s.confidencePercent || 85,
