@@ -5027,6 +5027,16 @@ let cachedForexFactoryEvents: any[] | null = null;
 let cachedForexFactoryTimestamp: number = 0;
 const FOREX_FACTORY_CACHE_FILE = path.join(process.cwd(), 'data', 'forexfactory_raw_week.json');
 
+// Status of the disk cache file: shows if the server wrote it, its size and write time.
+function getForexFactoryCacheStatus() {
+  try {
+    const stat = fs.statSync(FOREX_FACTORY_CACHE_FILE);
+    return { exists: true, sizeBytes: stat.size, modifiedAt: stat.mtime.toISOString() };
+  } catch {
+    return { exists: false, sizeBytes: 0, modifiedAt: null };
+  }
+}
+
 async function fetchForexFactoryFeed(): Promise<any[]> {
   const now = Date.now();
   // In-memory cache valid for 15 minutes
@@ -6265,6 +6275,7 @@ app.get('/api/economic-calendar', async (req, res) => {
     isWeekendMode: isWeekend,
     totalCount: formattedEvents.length,
     usdHighImpactCount: usdHighImpactEvents.length,
+    cacheFile: getForexFactoryCacheStatus(),
     usdHighImpactEvents,
     events: formattedEvents,
   });
