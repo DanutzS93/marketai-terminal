@@ -9902,6 +9902,8 @@ app.get(['/api/ninjatrader/signals', '/api/nt8/signals'], (req, res) => {
       sl: stopLoss,
       tp1,
       tp2,
+      // Same rule as the MT5 feed: 80% at TP1 with the stop on the entry, then TP2.
+      tp1PartialBe: s.tp1PartialBe === true || matchedUser?.riskSettings?.tp1PartialBe === true,
       stopLossTicks,
       takeProfitTicks,
       confidence: s.confidencePercent || 85,

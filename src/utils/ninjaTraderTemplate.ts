@@ -29,7 +29,7 @@ using NinjaTrader.NinjaScript.Indicators;
 #endregion
 
 // =========================================================================================
-//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.45 (Prop Firm & Futures Edition)
+//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.46 (Prop Firm & Futures Edition)
 //  Self-Contained C# NinjaScript Strategy with Live Risk Guard & Cloud Synchronization
 //  Compatible with: NinjaTrader 8, Apex Trader Funding, Topstep, MyFundedFutures, Bulenox
 // =========================================================================================
@@ -48,6 +48,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double lastAccountBalance = 0;
         private double lastAccountEquity = 0;
         private string activeSignalId = "";
+        private string activeEntrySignal = "";
+        private double activeTp1 = 0;
+        private double activeTp2 = 0;
+        private bool tp1PartialMode = false;
+        private bool runnerTp1Done = false;
+        private bool entryReported = false;
         private double strategyUnrealizedPnl = 0;
         private SessionIterator sessionIterator;
         #endregion
@@ -208,6 +214,43 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ? Position.GetProfitLoss(Close[0], PerformanceUnit.Currency)
                 : 0;
 
+            // 80% mode (same as MT5): at TP1 close 80% of the position and move the stop to entry,
+            // the rest runs to TP2. With a single contract the position stays whole and only the
+            // stop moves to Break-Even, so no partial close is reported.
+            if (Position.MarketPosition != MarketPosition.Flat && tp1PartialMode && !runnerTp1Done && activeTp1 > 0)
+            {
+                bool tp1Reached = Position.MarketPosition == MarketPosition.Long
+                    ? High[0] >= activeTp1
+                    : Low[0] <= activeTp1;
+
+                if (tp1Reached)
+                {
+                    runnerTp1Done = true;
+                    bool didPartial = false;
+
+                    if (Position.Quantity >= 2)
+                    {
+                        int partialQty = (int)Math.Floor(Position.Quantity * 0.8);
+                        if (partialQty < 1) partialQty = 1;
+                        if (partialQty >= Position.Quantity) partialQty = Position.Quantity - 1;
+
+                        if (Position.MarketPosition == MarketPosition.Long)
+                            ExitLong(partialQty, activeEntrySignal);
+                        else
+                            ExitShort(partialQty, activeEntrySignal);
+
+                        didPartial = true;
+                    }
+
+                    SetStopLoss(activeEntrySignal, CalculationMode.Price, Position.AveragePrice, false);
+                    Print(string.Format("[MarketAI Bridge] TP1 reached on {0} for Signal {1}: stop moved to Break-Even {2}",
+                        Instrument.FullName, activeSignalId, Position.AveragePrice));
+
+                    if (didPartial && !string.IsNullOrEmpty(activeSignalId))
+                        NotifyServerRunnerPartial(activeSignalId, activeTp1);
+                }
+            }
+
             // Trailing Stop Logic during live position
             if (Position.MarketPosition != MarketPosition.Flat && EnableTrailingStop)
             {
@@ -237,6 +280,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
         {
+            // The entry is live only now, so the signal leaves the pending state at this point.
+            if (position.Instrument == Instrument && marketPosition != MarketPosition.Flat && !entryReported && !string.IsNullOrEmpty(activeSignalId))
+            {
+                entryReported = true;
+                NotifyServerEntryFilled(activeSignalId);
+            }
+
             if (position.Instrument == Instrument && marketPosition == MarketPosition.Flat && !string.IsNullOrEmpty(activeSignalId))
             {
                 double realizedPnL = 0;
@@ -267,6 +317,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 string outcome = realizedPnL > 0.01 ? "TP1_HIT" : (realizedPnL < -0.01 ? "SL_HIT" : "BREAKEVEN");
                 NotifyServerOrderClosed(activeSignalId, outcome, realizedPnL, exitPrice);
                 activeSignalId = "";
+                activeEntrySignal = "";
+                activeTp1 = 0;
+                activeTp2 = 0;
+                tp1PartialMode = false;
+                runnerTp1Done = false;
+                entryReported = false;
             }
         }
 
@@ -466,6 +522,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                             NotifyServerOrderClosed(activeSignalId, "CANCELLED", 0.0, 0.0);
                         }
                         activeSignalId = "";
+                        activeEntrySignal = "";
+                        activeTp1 = 0;
+                        activeTp2 = 0;
+                        tp1PartialMode = false;
+                        runnerTp1Done = false;
+                        entryReported = false;
                     });
                 }
             }
@@ -528,6 +590,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double entry = ExtractJsonDouble(item, "entry");
                 double sl = ExtractJsonDouble(item, "sl");
                 double tp1 = ExtractJsonDouble(item, "tp1");
+                double tp2 = ExtractJsonDouble(item, "tp2");
+                bool tp1PartialBe = ExtractJsonBool(item, "tp1PartialBe");
 
                 if (!IsSymbolMatchingThisChart(symbol))
                     continue;
@@ -535,7 +599,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // Dispatch order execution to NinjaTrader chart thread
                 ChartControl?.Dispatcher?.InvokeAsync(() =>
                 {
-                    ExecuteMarketAiSignal(sigId, symbol, action, entry, sl, tp1);
+                    ExecuteMarketAiSignal(sigId, symbol, action, entry, sl, tp1, tp2, tp1PartialBe);
                 });
             }
         }
@@ -578,31 +642,40 @@ namespace NinjaTrader.NinjaScript.Strategies
             return false;
         }
 
-        private void ExecuteMarketAiSignal(string sigId, string symbol, string action, double entry, double sl, double tp1)
+        private void ExecuteMarketAiSignal(string sigId, string symbol, string action, double entry, double sl, double tp1, double tp2, bool tp1PartialBe)
         {
             if (processedSignalIds.Contains(sigId)) return;
             processedSignalIds.Add(sigId);
             activeSignalId = sigId;
+            entryReported = false;
+            runnerTp1Done = false;
+            activeTp1 = tp1;
+            activeTp2 = tp2;
+            // 80% at TP1 + stop to Break-Even, then the runner goes to TP2. Full close mode keeps TP1.
+            tp1PartialMode = tp1PartialBe;
 
             int qty = ContractsSize;
             double tickSize = Instrument.MasterInstrument.TickSize;
 
-            Print(string.Format("[MarketAI Bridge] Executing Signal {0} | {1} {2} @ {3} (SL: {4}, TP1: {5})", 
-                sigId, action, Instrument.FullName, entry, sl, tp1));
+            Print(string.Format("[MarketAI Bridge] Executing Signal {0} | {1} {2} @ {3} (SL: {4}, TP1: {5}, TP2: {6}, 80%TP1: {7})", 
+                sigId, action, Instrument.FullName, entry, sl, tp1, tp2, tp1PartialMode));
 
             bool isBuy = action.Contains("BUY");
             bool isLimit = action.Contains("LIMIT") || OrderMode == MarketAiOrderMode.ForceLimitOrder;
             bool isStop = action.Contains("STOP");
             string entrySignal = isBuy ? "MarketAI_Long" : "MarketAI_Short";
+            activeEntrySignal = entrySignal;
 
             // Set targets and stops tied to specific entry signal name for PerEntryExecution
             if (sl > 0)
             {
                 SetStopLoss(entrySignal, CalculationMode.Price, sl, false);
             }
-            if (tp1 > 0)
+            // Runner mode aims at TP2; the TP1 partial is managed in OnBarUpdate.
+            double finalTarget = tp1PartialMode && tp2 > 0 ? tp2 : tp1;
+            if (finalTarget > 0)
             {
-                SetProfitTarget(entrySignal, CalculationMode.Price, tp1);
+                SetProfitTarget(entrySignal, CalculationMode.Price, finalTarget);
             }
 
             if (OrderMode == MarketAiOrderMode.ForceMarketImmediate)
@@ -610,6 +683,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 isLimit = false;
                 isStop = false;
             }
+
+            bool isPendingOrder = (isLimit || isStop) && entry > 0;
 
             if (isBuy)
             {
@@ -631,22 +706,91 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // Report execution to MarketAI Cloud
-            NotifyServerOrderPlaced(sigId, action, entry, sl, tp1);
+            NotifyServerOrderPlaced(sigId, action, entry, sl, finalTarget, isPendingOrder);
         }
 
-        private void NotifyServerOrderPlaced(string sigId, string action, double entry, double sl, double tp1)
+        private void NotifyServerOrderPlaced(string sigId, string action, double entry, double sl, double tp, bool isPendingOrder)
         {
             Task.Run(async () =>
             {
                 try
                 {
+                    // A working Limit / Stop is pending, not running: the entry is live only after the fill.
+                    string newStatus = isPendingOrder ? "ACTIVE" : "RUNNING";
+                    string newOutcome = isPendingOrder ? "PENDING" : "RUNNING";
+                    string newMilestone = isPendingOrder ? "PENDING_PLACED" : "ENTRY";
+
                     string jsonBody = string.Format(
-                        "{{\\"signal_id\\":\\"{0}\\",\\"status\\":\\"RUNNING\\",\\"outcomeStatus\\":\\"RUNNING\\",\\"accountNumber\\":\\"{1}\\",\\"accountServer\\":\\"NinjaTrader 8\\",\\"accountCompany\\":\\"{2}\\",\\"accountBalance\\":{3},\\"equity\\":{4}}}",
+                        "{{\\"signal_id\\":\\"{0}\\",\\"status\\":\\"{1}\\",\\"outcomeStatus\\":\\"{2}\\",\\"milestone\\":\\"{3}\\",\\"accountNumber\\":\\"{4}\\",\\"accountServer\\":\\"NinjaTrader 8\\",\\"accountCompany\\":\\"{5}\\",\\"accountBalance\\":{6},\\"equity\\":{7}}}",
                         sigId,
+                        newStatus,
+                        newOutcome,
+                        newMilestone,
                         Account.Name,
                         Account.ConnectionName ?? "NinjaTrader",
                         Account.Get(AccountItem.CashValue, Currency.UsDollar),
                         Account.Get(AccountItem.BuyingPower, Currency.UsDollar)
+                    );
+
+                    var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+                    var request = new HttpRequestMessage(HttpMethod.Post, UpdateUrl) { Content = content };
+                    if (!string.IsNullOrEmpty(MarketAiApiKey))
+                        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", MarketAiApiKey);
+
+                    await httpClient.SendAsync(request);
+                }
+                catch { }
+            });
+        }
+
+        // The working order became a live position: report the entry and leave PENDING.
+        private void NotifyServerEntryFilled(string sigId)
+        {
+            Task.Run(async () =>
+            {
+                try
+                {
+                    double cash = Account != null ? Account.Get(AccountItem.CashValue, Currency.UsDollar) : 0;
+                    double equity = Account != null ? Account.Get(AccountItem.BuyingPower, Currency.UsDollar) : 0;
+
+                    string jsonBody = string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        "{{\\"signal_id\\":\\"{0}\\",\\"status\\":\\"RUNNING\\",\\"outcomeStatus\\":\\"RUNNING\\",\\"milestone\\":\\"ENTRY\\",\\"accountNumber\\":\\"{1}\\",\\"accountServer\\":\\"NinjaTrader 8\\",\\"accountBalance\\":{2},\\"equity\\":{3}}}",
+                        sigId,
+                        Account != null ? Account.Name : "",
+                        cash,
+                        equity
+                    );
+
+                    var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+                    var request = new HttpRequestMessage(HttpMethod.Post, UpdateUrl) { Content = content };
+                    if (!string.IsNullOrEmpty(MarketAiApiKey))
+                        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", MarketAiApiKey);
+
+                    await httpClient.SendAsync(request);
+                }
+                catch { }
+            });
+        }
+
+        // 80% is closed at TP1 and the stop sits on the entry: the rest runs to TP2.
+        private void NotifyServerRunnerPartial(string sigId, double exitPrice)
+        {
+            Task.Run(async () =>
+            {
+                try
+                {
+                    double cash = Account != null ? Account.Get(AccountItem.CashValue, Currency.UsDollar) : 0;
+                    double equity = Account != null ? Account.Get(AccountItem.BuyingPower, Currency.UsDollar) : 0;
+
+                    string jsonBody = string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        "{{\\"signal_id\\":\\"{0}\\",\\"status\\":\\"RUNNING\\",\\"outcomeStatus\\":\\"RUNNING\\",\\"milestone\\":\\"TP1_PARTIAL_BE\\",\\"exitPrice\\":{1},\\"accountNumber\\":\\"{2}\\",\\"accountServer\\":\\"NinjaTrader 8\\",\\"accountBalance\\":{3},\\"equity\\":{4}}}",
+                        sigId,
+                        exitPrice.ToString("F5", System.Globalization.CultureInfo.InvariantCulture),
+                        Account != null ? Account.Name : "",
+                        cash,
+                        equity
                     );
 
                     var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
@@ -738,6 +882,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             var match = Regex.Match(json, "\\\"" + key + "\\\"\\s*:\\s*\\\"([^\\\"]*)\\\"");
             return match.Success ? match.Groups[1].Value : "";
+        }
+
+        private bool ExtractJsonBool(string json, string key)
+        {
+            var match = Regex.Match(json, "\\\"" + key + "\\\"\\s*:\\s*(true|false)");
+            return match.Success && match.Groups[1].Value.ToLower() == "true";
         }
 
         private double ExtractJsonDouble(string json, string key)
