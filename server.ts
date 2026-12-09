@@ -9047,7 +9047,12 @@ app.post('/api/mt5/update', async (req, res) => {
             }
           }
           if (exitPrice !== undefined && !isNaN(Number(exitPrice)) && Number(exitPrice) > 0) {
-            if (target.exitPrice !== Number(exitPrice)) {
+            // A late partial report carries the live market price: it must not replace the real exit.
+            const isLatePartialExit = milestone === 'TP1_PARTIAL_BE' &&
+              ['be', 'tp2', 'sl', 'tp1'].includes(String(target.tp1RunnerResult || ''));
+            if (isLatePartialExit) {
+              // keep the recorded exit price
+            } else if (target.exitPrice !== Number(exitPrice)) {
               target.exitPrice = Number(exitPrice);
               didChange = true;
             }
@@ -9058,6 +9063,13 @@ app.post('/api/mt5/update', async (req, res) => {
           let effOutcome = outcomeStatus || target.outcomeStatus;
           // The EA sends this milestone after the 80% TP1 partial close: the remaining 20% still runs.
           const isTp1PartialMilestone = milestone === 'TP1_PARTIAL_BE';
+          // A late or duplicated partial report must not reopen a runner that already closed:
+          // the signal is closed, or the runner result is already final (be / tp2 / sl / tp1).
+          const isStaleTp1Partial = isTp1PartialMilestone &&
+            (target.status === 'CLOSED' ||
+              target.status === 'CANCELLED' ||
+              target.outcomeStatus === 'CANCELLED' ||
+              ['be', 'tp2', 'sl', 'tp1'].includes(String(target.tp1RunnerResult || '')));
           // Cancelled / manually closed signals are resolved first: a manual close must never be
           // rewritten as a TP1_HIT or SL_HIT, nor set firstHitMilestone (it stays permanent).
           if (isTradeCancel) {
@@ -9070,6 +9082,9 @@ app.post('/api/mt5/update', async (req, res) => {
             target.tp1RunnerResult = undefined;
             target.tp1RunnerClosedAtBe = undefined;
             effOutcome = target.pnl !== undefined && target.pnl > 0 ? 'MANUAL_PROFIT' : (target.pnl !== undefined && target.pnl < 0 ? 'MANUAL_LOSS' : 'MANUAL_BE');
+          } else if (isStaleTp1Partial) {
+            // Keep the resolved runner state: no 'open', no outcome rewrite.
+            effOutcome = target.outcomeStatus || 'TP1_HIT';
           } else if (isTp1PartialMilestone) {
             // 80% closed at TP1, 20% still open: the signal stays RUNNING until the runner closes.
             if (target.tp1RunnerActive !== true) {

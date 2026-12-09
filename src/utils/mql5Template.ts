@@ -1,4 +1,4 @@
-export const MT5_EA_VERSION = '4.97';
+export const MT5_EA_VERSION = '4.98';
 
 export function getMql5EaCode(
   mt5Endpoint: string,
@@ -2975,7 +2975,9 @@ void ManageActivePositions()
          bool isSlAlreadyBE = (currentSL >= openPrice);
 
          // 1a. TP1 PARTIAL CLOSE (80% closed at TP1, SL to Break-Even, the remaining 20% runs to TP2)
-         if(liveTp1PartialBe && isInProfit && isTp1Reached && !thisTp1Hit)
+         // isSlAlreadyBE blocks a second split: after a terminal restart the tracked trade loses its
+         // tp1Hit flag, and splitting the 20% runner again would close it early at market.
+         if(liveTp1PartialBe && isInProfit && isTp1Reached && !thisTp1Hit && !isSlAlreadyBE)
          {
             double minLotP = SymbolInfoDouble(posSym, SYMBOL_VOLUME_MIN);
             double stepLotP = SymbolInfoDouble(posSym, SYMBOL_VOLUME_STEP);
@@ -3002,7 +3004,7 @@ void ManageActivePositions()
                Print("[MarketAI TP1 AVERTISMENT] Inchiderea partiala de 80% a esuat pe pozitia #", ticket, ". Se va reincerca la urmatorul tick.");
             }
 
-            if(partialOk || isSlAlreadyBE)
+            if(partialOk)
             {
                // SL to Break-Even (+2 points) and TP moved to TP2 for the runner
                if(runnerLot >= minLotP && thisTp2 > (openPrice + minDistance))
@@ -3129,7 +3131,9 @@ void ManageActivePositions()
          bool isSlAlreadyBE = (currentSL > 0 && currentSL <= openPrice);
 
          // 1a. TP1 PARTIAL CLOSE (80% closed at TP1, SL to Break-Even, the remaining 20% runs to TP2)
-         if(liveTp1PartialBe && isInProfit && isTp1Reached && !thisTp1Hit)
+         // isSlAlreadyBE blocks a second split: after a terminal restart the tracked trade loses its
+         // tp1Hit flag, and splitting the 20% runner again would close it early at market.
+         if(liveTp1PartialBe && isInProfit && isTp1Reached && !thisTp1Hit && !isSlAlreadyBE)
          {
             double minLotP = SymbolInfoDouble(posSym, SYMBOL_VOLUME_MIN);
             double stepLotP = SymbolInfoDouble(posSym, SYMBOL_VOLUME_STEP);
@@ -3156,7 +3160,7 @@ void ManageActivePositions()
                Print("[MarketAI TP1 AVERTISMENT] Inchiderea partiala de 80% a esuat pe pozitia #", ticket, ". Se va reincerca la urmatorul tick.");
             }
 
-            if(partialOk || isSlAlreadyBE)
+            if(partialOk)
             {
                // SL to Break-Even (-2 points) and TP moved to TP2 for the runner
                if(runnerLot >= minLotP && thisTp2 > 0 && thisTp2 < (openPrice - minDistance))
