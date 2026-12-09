@@ -358,7 +358,7 @@ export const SignalHistoryStatsModal: React.FC<SignalHistoryStatsModalProps> = (
                   </tr>
                 ) : (
                   filtered.map((sig) => {
-                    const badge = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(sig), lang);
+                    const badge = getOutcomeBadgeDetails(sig, lang);
                     const isBuy = sig.type.includes('BUY');
 
                     return (

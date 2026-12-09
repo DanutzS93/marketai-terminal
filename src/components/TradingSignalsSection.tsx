@@ -629,8 +629,8 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
               {/* Status Outcome Badge */}
               <div className="flex items-center gap-2 bg-[#0B1428]/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 shadow-sm">
                 <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider font-mono">{lang === 'ro' ? 'Stare:' : 'Status:'}</span>
-                <span className={`px-2.5 py-0.5 rounded-md text-xs border font-mono font-bold ${getOutcomeBadgeDetails(getEffectiveOutcomeStatus(featuredSignal), lang).badgeClass}`}>
-                  {getOutcomeBadgeDetails(getEffectiveOutcomeStatus(featuredSignal), lang).label}
+                <span className={`px-2.5 py-0.5 rounded-md text-xs border font-mono font-bold ${getOutcomeBadgeDetails(featuredSignal, lang).badgeClass}`}>
+                  {getOutcomeBadgeDetails(featuredSignal, lang).label}
                 </span>
               </div>
 
@@ -1183,7 +1183,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
         {/* Mobile View: Stacked Cards (Frosted Glass) */}
         <div className="block md:hidden space-y-3">
           {filteredSignals.map((sig) => {
-            const badge = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(sig), lang);
+            const badge = getOutcomeBadgeDetails(sig, lang);
             return (
               <div
                 key={sig.id}
@@ -1415,7 +1415,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
             </thead>
             <tbody className="divide-y divide-white/5 bg-transparent">
               {filteredSignals.map((sig) => {
-                const badge = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(sig), lang);
+                const badge = getOutcomeBadgeDetails(sig, lang);
                 return (
                   <tr
                     key={sig.id}

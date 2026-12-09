@@ -846,7 +846,7 @@ export const TradingViewSignalChartModal: React.FC<TradingViewSignalChartModalPr
     signal.executionType ||
     calculateExecutionType(signal.type, signal.entryPrice, signal.currentMarketPrice || signal.entryPrice);
 
-  const outcomeBadge = getOutcomeBadgeDetails(getEffectiveOutcomeStatus(signal), lang);
+  const outcomeBadge = getOutcomeBadgeDetails(signal, lang);
 
   return (
     <div
