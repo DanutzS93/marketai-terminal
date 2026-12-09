@@ -20,7 +20,8 @@ import { UsdHighImpactWarningModal, EconomicNewsEvent } from './components/UsdHi
 import { DailyMacroBriefingModal } from './components/DailyMacroBriefingModal';
 import { SessionProfitabilityBentoModule } from './components/SessionProfitabilityBentoModule';
 import { MarketQuote, TradingSignal, InstrumentId, TimeFrame, UserApiKeys, UserProfile, TradeJournalEntry, DailyMacroBriefing } from './types';
-import { evaluateSignalOutcome, filter30DaySignals, getTp1RunnerResult, isFinalSignalOutcome, isPendingOrderAtBroker, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
+import { evaluateSignalOutcome, filter30DaySignals, getTp1RunnerResult, isFinalSignalOutcome, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
+import { isPendingOrderAtBroker } from './utils/pendingOrder';
 import { getMarketScheduleStatus, isSignalExpiredByMarketClose } from './utils/marketSchedule';
 import { INITIAL_SAMPLE_TRADES, isDemoOrSampleTrade, getLocalDateKey, formatTimeFromDate } from './utils/tradeJournalUtils';
 import { ShieldCheck, Info, Sparkles, BarChart2, Sliders, Newspaper, LayoutGrid, AlertTriangle } from 'lucide-react';

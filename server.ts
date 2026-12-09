@@ -28,7 +28,8 @@ import {
   migrateAllDataToSupabase,
   checkSupabaseTablesExist,
 } from './src/utils/supabaseDb';
-import { filter30DaySignals, calculateDynamicInstrumentTimeframeSL, resolveAtrStopDistance, calculateSignalExcursion, getTp1RunnerResult, getTp1PartialAchievedRR, isFinalSignalOutcome } from './src/utils/signalUtils';
+import { filter30DaySignals, calculateDynamicInstrumentTimeframeSL, resolveAtrStopDistance, calculateSignalExcursion, getTp1RunnerResult, getTp1PartialAchievedRR, isFinalSignalOutcome, symbolsMatch } from './src/utils/signalUtils';
+import { isPendingOrderAtBroker, isUntriggeredEntry } from './src/utils/pendingOrder';
 import { isSignalExpiredByMarketClose, isMarketClosedUniversal } from './src/utils/marketSchedule';
 import { TradeSchedulerConfig, ScheduledTradeRow, ScheduledExecutionLog, InstrumentId, TimeFrame, DailyMacroBriefing } from './src/types';
 import { getDailyMacroBriefingWithCache } from './src/utils/dailyMacroBriefingService';
@@ -50,56 +51,6 @@ const serverCancelledSignalIds = new Set<string>();
  * True only when a bridge (MT5 / NinjaTrader) actually placed this signal. Closing anything else
  * from the dashboard must not queue a bridge close: there is no position or order to close.
  */
-/** True when the broker snapshot reports a live position for this signal. */
-function userHasBrokerPosition(user: any, sig: any): boolean {
-  if (!sig) return false;
-  const positions = Array.isArray(user?.mt5OpenPositions) ? user.mt5OpenPositions : [];
-  const id = String(sig.id ?? '');
-  return positions.some((p: any) => {
-    if (!p) return false;
-    const posSignalId = String(p.signalId || p.signal_id || '');
-    // A position that carries a signal id belongs only to that signal.
-    if (posSignalId) return posSignalId === id;
-    // A position without a signal id can only be matched by its symbol. It still proves that the
-    // entry is live, so the signal must never be treated as a pending order.
-    return Boolean(p.symbol) && symbolsMatch(sig.instrumentId, sig.symbol, String(p.symbol));
-  });
-}
-
-/**
- * True only for a signal that is a pending order at the broker.
- * A signal with a live position is never pending. Without broker data, a LIMIT/STOP signal that
- * never triggered counts as pending.
- */
-function isPendingOrderAtBroker(user: any, sig: any): boolean {
-  if (!sig) return false;
-  if (userHasBrokerPosition(user, sig)) return false;
-
-  const positions = Array.isArray(user?.mt5OpenPositions) ? user.mt5OpenPositions : [];
-  const orders = Array.isArray(user?.mt5OpenOrders) ? user.mt5OpenOrders : [];
-  const id = String(sig.id ?? '');
-  // An order that carries a signal id belongs only to that signal. The symbol is a fallback only
-  // for orders without a signal id, so an order of another signal on the same symbol is ignored.
-  const matches = (o: any) => {
-    if (!o) return false;
-    const orderSignalId = String(o.signalId || o.signal_id || '');
-    if (orderSignalId) return orderSignalId === id;
-    return Boolean(o.symbol) && symbolsMatch(sig.instrumentId, sig.symbol, String(o.symbol));
-  };
-
-  if (orders.some(matches)) return true;
-
-  // The signal itself decides when the broker data has no row for it: an entry that never
-  // triggered is a cancel, not a closed trade. Other orders or positions of the account must
-  // not change this, otherwise a pending order gets a profit or a loss.
-  const neverTriggered =
-    sig.isEntryTriggered !== true &&
-    sig.status !== 'RUNNING' &&
-    sig.outcomeStatus !== 'RUNNING';
-  const isPendingType = /LIMIT|STOP/.test(String(sig.executionType || '').toUpperCase());
-  return neverTriggered && isPendingType;
-}
-
 function isBridgePlacedSignal(sig: any): boolean {
   if (!sig) return false;
   if (sig.mt5Placed === true || sig.ninjaTraderPlaced === true) return true;
@@ -7959,66 +7910,7 @@ function isDowSpot(sym: string): boolean {
   );
 }
 
-function symbolsMatch(instrumentId: string, signalSymbol: string, brokerSymbol: string): boolean {
-  if (!brokerSymbol || brokerSymbol === 'ALL' || brokerSymbol.trim() === '') return true;
-  const b = brokerSymbol.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const i = (instrumentId || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const s = (signalSymbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-
-  // 1. STRICT SEPARATION: Gold Spot (XAUUSD) vs Gold Futures (GC.F / XAUUSD.f / GC)
-  const sigIsGcFutures = isGoldFutures(instrumentId) || isGoldFutures(signalSymbol);
-  const sigIsGcSpot = isGoldSpot(instrumentId) || isGoldSpot(signalSymbol);
-  const brokerIsGcFutures = isGoldFutures(brokerSymbol);
-  const brokerIsGcSpot = isGoldSpot(brokerSymbol);
-
-  if (sigIsGcFutures) return brokerIsGcFutures;
-  if (sigIsGcSpot) return brokerIsGcSpot;
-
-  // 2. STRICT SEPARATION: Nasdaq Spot (NAS100) vs Nasdaq Futures (NQ.F / USTEC.f / NQ / MNQ / ENQ)
-  const sigIsNasFutures = isNasdaqFutures(instrumentId) || isNasdaqFutures(signalSymbol);
-  const sigIsNasSpot = isNasdaqSpot(instrumentId) || isNasdaqSpot(signalSymbol);
-  const brokerIsNasFutures = isNasdaqFutures(brokerSymbol);
-  const brokerIsNasSpot = isNasdaqSpot(brokerSymbol);
-
-  if (sigIsNasFutures) return brokerIsNasFutures;
-  if (sigIsNasSpot) return brokerIsNasSpot;
-
-  // 3. STRICT SEPARATION: S&P 500 Spot (SPX500) vs S&P 500 Futures (ES.F / US500.f / ES / MES / EP)
-  const sigIsSpxFutures = isSpxFutures(instrumentId) || isSpxFutures(signalSymbol);
-  const sigIsSpxSpot = isSpxSpot(instrumentId) || isSpxSpot(signalSymbol);
-  const brokerIsSpxFutures = isSpxFutures(brokerSymbol);
-  const brokerIsSpxSpot = isSpxSpot(brokerSymbol);
-
-  if (sigIsSpxFutures) return brokerIsSpxFutures;
-  if (sigIsSpxSpot) return brokerIsSpxSpot;
-
-  // 4. STRICT SEPARATION: Dow Jones Spot (US30/DJ30) vs Dow Jones Futures (YM / US30.f / MYM)
-  const sigIsDowFutures = isDowFutures(instrumentId) || isDowFutures(signalSymbol);
-  const sigIsDowSpot = isDowSpot(instrumentId) || isDowSpot(signalSymbol);
-  const brokerIsDowFutures = isDowFutures(brokerSymbol);
-  const brokerIsDowSpot = isDowSpot(brokerSymbol);
-
-  if (sigIsDowFutures) return brokerIsDowFutures;
-  if (sigIsDowSpot) return brokerIsDowSpot;
-
-  // Exact or direct match (non-separated instruments)
-  if (b === i || b === s) {
-    return true;
-  }
-  if ((b.includes(i) || i.includes(b)) && !i.includes('GOLD') && !i.includes('GC') && !i.includes('NAS') && !i.includes('NQ') && !i.includes('SPX') && !i.includes('ES') && !i.includes('US30') && !i.includes('DJ30') && !i.includes('DOW')) {
-    return true;
-  }
-  if (s && (b.includes(s) || s.includes(b)) && !s.includes('GOLD') && !s.includes('GC') && !s.includes('NAS') && !s.includes('NQ') && !s.includes('SPX') && !s.includes('ES') && !s.includes('US30') && !s.includes('DJ30') && !s.includes('DOW')) {
-    return true;
-  }
-  
-  // Forex Specific matching (e.g. EURUSD, EURUSD.pro, EURUSDmicro, EURUSD#, EURUSD_i, CME EU6, 6E, BP6, 6B, JY6, 6J)
-  if ((i.includes('EURUSD') || s.includes('EURUSD')) && (b.includes('EURUSD') || b.startsWith('EU6') || b.startsWith('6E') || b.includes('6E'))) return true;
-  if ((i.includes('GBPUSD') || s.includes('GBPUSD')) && (b.includes('GBPUSD') || b.startsWith('BP6') || b.startsWith('6B') || b.includes('6B'))) return true;
-  if ((i.includes('USDJPY') || s.includes('USDJPY')) && (b.includes('USDJPY') || b.startsWith('JY6') || b.startsWith('6J') || b.includes('6J'))) return true;
-
-  return false;
-}
+// symbolsMatch is imported from ./src/utils/signalUtils: one implementation for client and server.
 
 app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
   res.setHeader('Connection', 'close');
@@ -9087,12 +8979,24 @@ app.post('/api/mt5/update', async (req, res) => {
               (typeof outcomeStatus === 'string' && outcomeStatus.startsWith('MANUAL_')) ||
               isTradeCancel
             ));
+          // A close report for an entry that never opened is a cancel: no profit, no loss, and no
+          // journal row with money. The shared pending rule decides what "never opened" means.
+          const isUntriggeredClose = !isTpOrSlOutcome && isUntriggeredEntry(target) &&
+            (status === 'CLOSED' ||
+              ['POSITION_CLOSED', 'HISTORICAL_SYNC', 'CLOSED_VIA_TERMINAL', 'MANUAL_CLOSE'].includes(String(milestone || '')) ||
+              (typeof outcomeStatus === 'string' && (outcomeStatus.startsWith('MANUAL_') || outcomeStatus === 'SL_HIT' || outcomeStatus === 'TP1_HIT')));
+          const cancelReport = isTradeCancel || isUntriggeredClose;
 
-          if (isTradeCancel) {
+          if (cancelReport) {
             target.status = 'CANCELLED';
             target.outcomeStatus = 'CANCELLED';
             target.isManualClose = true;
             target.closedManually = true;
+            // The entry never opened, so there is no result to record.
+            delete target.pnl;
+            delete target.realizedProfit;
+            delete target.exitPrice;
+            delete target.liveProfit;
             target.cancelReasonRo = 'Ordin pending anulat manual direct din MT5 ✋';
             target.closedAt = target.closedAt || new Date().toISOString();
             didChange = true;
@@ -9154,7 +9058,7 @@ app.post('/api/mt5/update', async (req, res) => {
                 target.realizedProfit = recordedPnl;
                 didChange = true;
               }
-            } else if (target.status === 'CLOSED' || target.status === 'CANCELLED' || isTradeManualClose || milestone === 'POSITION_CLOSED' || milestone === 'HISTORICAL_SYNC') {
+            } else if (!cancelReport && (target.status === 'CLOSED' || target.status === 'CANCELLED' || isTradeManualClose || milestone === 'POSITION_CLOSED' || milestone === 'HISTORICAL_SYNC')) {
               if (target.pnl !== roundedPnl) {
                 target.pnl = roundedPnl;
                 target.realizedProfit = roundedPnl;
@@ -9194,7 +9098,7 @@ app.post('/api/mt5/update', async (req, res) => {
               ['be', 'tp2', 'sl', 'tp1'].includes(String(target.tp1RunnerResult || '')));
           // Cancelled / manually closed signals are resolved first: a manual close must never be
           // rewritten as a TP1_HIT or SL_HIT, nor set firstHitMilestone (it stays permanent).
-          if (isTradeCancel) {
+          if (cancelReport) {
             target.tp1RunnerActive = false;
             target.tp1RunnerResult = undefined;
             target.tp1RunnerClosedAtBe = undefined;
@@ -9311,11 +9215,11 @@ app.post('/api/mt5/update', async (req, res) => {
             const isRunnerBeClosed = runnerResult === 'be';
             const isRunnerTp2 = runnerResult === 'tp2';
             const isRunnerSl = runnerResult === 'sl';
-            const finalJStatus: 'WIN' | 'LOSS' | 'BREAKEVEN' | 'RUNNING' = isTradeCancel ? 'BREAKEVEN' : (isRunnerOpen ? 'RUNNING' : (target.pnl !== undefined && target.pnl > 0 ? 'WIN' : (target.pnl !== undefined && target.pnl < 0 ? 'LOSS' : 'BREAKEVEN')));
+            const finalJStatus: 'WIN' | 'LOSS' | 'BREAKEVEN' | 'RUNNING' = cancelReport ? 'BREAKEVEN' : (isRunnerOpen ? 'RUNNING' : (target.pnl !== undefined && target.pnl > 0 ? 'WIN' : (target.pnl !== undefined && target.pnl < 0 ? 'LOSS' : 'BREAKEVEN')));
             let finalJLabel = '';
             let finalJNotes = '';
 
-            if (isTradeCancel) {
+            if (cancelReport) {
               finalJLabel = 'Ordin Anulat Manual (MT5) ✋';
               finalJNotes = `Ordin pending anulat manual direct din MT5 (${target.accountNumber || matchedUser.mt5AccountNumber || ''})`;
             } else if (isTradeManualClose) {
@@ -9449,8 +9353,8 @@ app.post('/api/mt5/update', async (req, res) => {
                 timeframe: target.timeframe,
                 linkedSignalId: target.id,
                 isManual: false,
-                isManualClose: isTradeManualClose,
-                closedManually: isTradeManualClose,
+                isManualClose: isTradeManualClose || cancelReport,
+                closedManually: isTradeManualClose || cancelReport,
                 generatedAt: target.createdAt,
                 closedAt: (target.status === 'CLOSED' || target.status === 'CANCELLED') ? (target.closedAt || nowIso) : undefined,
                 createdAt: target.createdAt,
@@ -10177,11 +10081,25 @@ app.post(['/api/ninjatrader/update', '/api/nt8/update'], async (req, res) => {
           target.ninjaTraderPlaced = true;
           target.ninjaTraderPlacedAt = target.ninjaTraderPlacedAt || new Date().toISOString();
           target.accountSource = 'NINJATRADER';
-          if (incomingPnl !== undefined && !isNaN(Number(incomingPnl))) {
+          // A close report for an entry that never opened is a cancel: no profit and no loss.
+          const ntCloseReport = status === 'CLOSED' ||
+            (typeof outcomeStatus === 'string' &&
+              (outcomeStatus.startsWith('MANUAL_') || ['SL_HIT', 'TP1_HIT', 'TP2_HIT', 'TP3_HIT'].includes(outcomeStatus)));
+          const ntCancel = ntCloseReport && isUntriggeredEntry(target);
+          if (!ntCancel && incomingPnl !== undefined && !isNaN(Number(incomingPnl))) {
             target.pnl = Math.round(Number(incomingPnl) * 100) / 100;
             target.realizedProfit = target.pnl;
           }
-          if (status === 'CLOSED') {
+          if (ntCancel) {
+            delete target.pnl;
+            delete target.realizedProfit;
+            delete target.exitPrice;
+            delete target.liveProfit;
+            target.status = 'CANCELLED';
+            target.outcomeStatus = 'CANCELLED';
+            target.closedAt = target.closedAt || new Date().toISOString();
+            target.cancelReasonRo = 'Ordin pending anulat manual direct din NinjaTrader ✋';
+          } else if (status === 'CLOSED') {
             target.status = 'CLOSED';
             target.closedAt = target.closedAt || new Date().toISOString();
           } else if (status) {
@@ -10189,7 +10107,9 @@ app.post(['/api/ninjatrader/update', '/api/nt8/update'], async (req, res) => {
           }
           const isMarket = target.executionType && target.executionType.toUpperCase().includes('MARKET');
           const fallbackOutcome = (isMarket || target.isEntryTriggered) ? 'RUNNING' : 'PENDING';
-          target.outcomeStatus = outcomeStatus || target.outcomeStatus || (target.pnl !== undefined && target.pnl > 0 ? 'TP1_HIT' : target.pnl !== undefined && target.pnl < 0 ? 'SL_HIT' : fallbackOutcome);
+          if (!ntCancel) {
+            target.outcomeStatus = outcomeStatus || target.outcomeStatus || (target.pnl !== undefined && target.pnl > 0 ? 'TP1_HIT' : target.pnl !== undefined && target.pnl < 0 ? 'SL_HIT' : fallbackOutcome);
+          }
           if (milestone === 'ENTRY') {
             target.isEntryTriggered = true;
             target.firstHitMilestone = 'ENTRY';
@@ -10213,7 +10133,9 @@ app.post(['/api/ninjatrader/update', '/api/nt8/update'], async (req, res) => {
             ? `NT8 Pierdere (-$${Math.abs(target.pnl).toFixed(2)})`
             : 'NT8 BE ($0.00)';
 
-          if (jEntry) {
+          if (ntCancel) {
+            // A cancelled order records no money in the journal.
+          } else if (jEntry) {
             if (target.pnl !== undefined && jEntry.pnl !== target.pnl) {
               jEntry.pnl = target.pnl;
               jEntry.status = finalNtStatus;

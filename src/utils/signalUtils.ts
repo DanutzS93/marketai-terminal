@@ -2443,57 +2443,6 @@ export function reconcileSignalsWithJournal(
   return filter30DaySignals(Array.from(map.values()), deletedSignalIds);
 }
 
-/** The broker snapshot that the EA reports (positions and pending orders). */
-type BrokerSnapshot = { mt5OpenPositions?: any[]; mt5OpenOrders?: any[] } | null | undefined;
-
-/** True when the broker reports a live position for this signal. The broker data wins over signal flags. */
-export function hasBrokerPosition(user: BrokerSnapshot, sig: any): boolean {
-  if (!sig) return false;
-  const positions = Array.isArray(user?.mt5OpenPositions) ? (user as any).mt5OpenPositions : [];
-  const id = String(sig.id ?? '');
-  return positions.some((p: any) => {
-    if (!p) return false;
-    const posSignalId = String(p.signalId || p.signal_id || '');
-    // A position that carries a signal id belongs only to that signal.
-    if (posSignalId) return posSignalId === id;
-    // A position without a signal id can only be matched by its symbol. It still proves that the
-    // entry is live, so the signal must never be treated as a pending order.
-    return Boolean(p.symbol) && symbolsMatch(sig.instrumentId, sig.symbol, String(p.symbol));
-  });
-}
-
-/**
- * True only for a signal that is a pending order at the broker.
- * A signal with a live position is never pending. Without broker data, a LIMIT/STOP signal that
- * never triggered counts as pending.
- */
-export function isPendingOrderAtBroker(user: BrokerSnapshot, sig: any): boolean {
-  if (!sig) return false;
-  if (hasBrokerPosition(user, sig)) return false;
-
-  const positions = Array.isArray(user?.mt5OpenPositions) ? (user as any).mt5OpenPositions : [];
-  const orders = Array.isArray(user?.mt5OpenOrders) ? (user as any).mt5OpenOrders : [];
-  const id = String(sig.id ?? '');
-  // An order that carries a signal id belongs only to that signal. The symbol is a fallback only
-  // for orders without a signal id, so an order of another signal on the same symbol is ignored.
-  const matches = (o: any) => {
-    if (!o) return false;
-    const orderSignalId = String(o.signalId || o.signal_id || '');
-    if (orderSignalId) return orderSignalId === id;
-    return Boolean(o.symbol) && symbolsMatch(sig.instrumentId, sig.symbol, String(o.symbol));
-  };
-
-  if (orders.some(matches)) return true;
-
-  // The signal itself decides when the broker data has no row for it: an entry that never
-  // triggered is a cancel, not a closed trade. Other orders or positions of the account must
-  // not change this, otherwise a pending order gets a profit or a loss.
-  const neverTriggered =
-    sig.isEntryTriggered !== true &&
-    sig.status !== 'RUNNING' &&
-    sig.outcomeStatus !== 'RUNNING';
-  const isPendingType = /LIMIT|STOP/.test(String(sig.executionType || '').toUpperCase());
-  return neverTriggered && isPendingType;
-}
+// The pending-order rule lives in one place: ./pendingOrder.ts (shared with the server).
 
 
