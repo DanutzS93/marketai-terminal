@@ -775,7 +775,7 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                 <div className="pr-3">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-200 block">
-                      {lang === 'ro' ? 'Break-Even la TP1' : 'Auto Break-Even at TP1'}
+                      {lang === 'ro' ? 'Închidere Integrală la TP1' : 'Full Close at TP1'}
                     </span>
                     <span className={`px-1.5 py-0.2 rounded text-[9px] font-mono font-bold uppercase ${
                       autoBreakEven 

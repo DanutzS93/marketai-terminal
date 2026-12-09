@@ -57,9 +57,7 @@ export function calculateSignalAchievedRR(
       return {
         rr,
         status: 'WIN',
-        label: signal.isBeHitAfterTp1
-          ? (isRo ? 'TP1 Închis Integral (1.2R) 🎯' : 'TP1 Full Close (1.2R) 🎯')
-          : (isRo ? 'TP1 Securizat 🎯' : 'TP1 Secured 🎯'),
+        label: isRo ? 'TP1 Închis Integral (1.2R) 🎯' : 'TP1 Full Close (1.2R) 🎯',
       };
     }
     case 'SL_HIT':

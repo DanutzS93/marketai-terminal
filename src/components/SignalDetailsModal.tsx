@@ -17,7 +17,6 @@ import {
   ArrowRight,
   Calculator,
   AlertOctagon,
-  ShieldCheck,
   Zap,
   Edit2,
   Check,
@@ -407,22 +406,8 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
               </div>
             )}
 
-            {/* TP1 & BE Risk Management Callout */}
-            {signal.isBeHitAfterTp1 ? (
-              <div className="mt-3 p-3.5 rounded-xl bg-emerald-950/60 text-emerald-100 border border-emerald-500/40 shadow-sm flex items-start gap-3 backdrop-blur-md">
-                <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
-                  <strong className="text-xs font-bold text-emerald-300 uppercase tracking-wider block">
-                    {lang === 'ro' ? '🎯 TP1 Atins – Închidere Integrală' : '🎯 TP1 Hit – Full Close'}
-                  </strong>
-                  <p className="text-xs text-emerald-200/90 leading-relaxed font-medium">
-                    {lang === 'ro'
-                      ? `Poziția a fost închisă integral la TP1 (1.2R). Nu se mai lasă runner pe Break-Even ($${signal.entryPrice}). Poziție închisă pe plus.`
-                      : `The position was fully closed at TP1 (1.2R). No break-even runner is left open at $${signal.entryPrice}. Trade closed in net profit.`}
-                  </p>
-                </div>
-              </div>
-            ) : ['TP1_HIT', 'TP2_HIT', 'TP3_HIT'].includes(signal.outcomeStatus || '') ? (
+            {/* TP1 Full Close Callout */}
+            {['TP1_HIT', 'TP2_HIT', 'TP3_HIT'].includes(signal.outcomeStatus || '') ? (
               <div className="mt-3 p-3.5 rounded-xl bg-amber-500/10 text-amber-200 border border-amber-500/30 shadow-sm flex items-start gap-3 backdrop-blur-md">
                 <Zap className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
@@ -431,8 +416,8 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
                   </strong>
                   <p className="text-xs text-amber-200/90 leading-relaxed font-medium">
                     {lang === 'ro'
-                      ? `Odată ce trade-ul a atins TP1 ($${signal.targetPrice1}), se închide integral poziția (1.2R). Nu se mai lasă runner pe Break-Even.`
-                      : `Once the trade hits TP1 ($${signal.targetPrice1}), the full position is closed (1.2R). No break-even runner is left open.`}
+                      ? `Odată ce trade-ul a atins TP1 ($${signal.targetPrice1}), se închide integral poziția la 1.2R.`
+                      : `Once the trade hits TP1 ($${signal.targetPrice1}), the full position is closed at 1.2R.`}
                   </p>
                 </div>
               </div>

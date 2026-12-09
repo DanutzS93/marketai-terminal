@@ -1335,18 +1335,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                   </div>
                 </div>
 
-                {sig.isBeHitAfterTp1 ? (
-                  <div className="p-2.5 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 text-[11px]">
-                    <span className="font-bold text-emerald-300 block uppercase text-[10px] font-mono">
-                      🎯 {lang === 'ro' ? 'TP1 Atins – Închidere Integrală' : 'TP1 Hit – Full Close'}
-                    </span>
-                    <p className="text-emerald-300 mt-0.5">
-                      {lang === 'ro'
-                        ? `Poziție închisă integral la TP1 (1.2R). Trade închis.`
-                        : `Position fully closed at TP1 (1.2R). Trade closed.`}
-                    </p>
-                  </div>
-                ) : (sig.outcomeStatus === 'TP1_HIT' || sig.firstHitMilestone === 'TP1') && (
+                {(sig.outcomeStatus === 'TP1_HIT' || sig.firstHitMilestone === 'TP1') && (
                   <div className="p-2.5 rounded-lg bg-amber-950/60 border border-amber-500/40 text-amber-200 text-[11px]">
                     <span className="font-bold text-amber-300 block uppercase text-[10px] font-mono">
                       🎯 {lang === 'ro' ? 'Recomandare Management Risc' : 'Risk Management'}
