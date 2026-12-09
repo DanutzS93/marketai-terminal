@@ -5025,9 +5025,10 @@ Respond STRICTLY in valid JSON format without markdown code tags:
 // In-memory and disk cache for Forex Factory calendar feed
 let cachedForexFactoryEvents: any[] | null = null;
 let cachedForexFactoryTimestamp: number = 0;
-// Health data: last successful live feed and last cache write error.
+// Health data: last successful live feed, last cache write error and last live feed error.
 let lastForexFactoryLiveFetchAt: number = 0;
 let lastForexFactoryWriteError: { message: string; at: string } | null = null;
+let lastForexFactoryFeedError: { kind: 'http' | 'network'; status: number | null; message: string; at: string } | null = null;
 const FOREX_FACTORY_CACHE_FILE = path.join(process.cwd(), 'data', 'forexfactory_raw_week.json');
 
 // Status of the disk cache file: shows if the server wrote it, its size and write time.
@@ -5078,9 +5079,21 @@ async function fetchForexFactoryFeed(): Promise<any[]> {
         return data;
       }
     } else {
+      lastForexFactoryFeedError = {
+        kind: 'http',
+        status: res.status,
+        message: `Live feed returned status ${res.status}`,
+        at: new Date().toISOString(),
+      };
       console.warn(`[ForexFactory] Live feed returned status ${res.status}`);
     }
   } catch (e: any) {
+    lastForexFactoryFeedError = {
+      kind: 'network',
+      status: null,
+      message: String(e?.message || e),
+      at: new Date().toISOString(),
+    };
     console.warn('[ForexFactory] Live fetch error (will use persistent disk cache):', e?.message || e);
   }
 
@@ -6299,6 +6312,7 @@ app.get('/api/health', (req, res) => {
     lastLiveFeedAt: lastLiveFetch ? new Date(lastLiveFetch).toISOString() : null,
     lastLiveFeedAgeSeconds: lastLiveFetch ? Math.round((Date.now() - lastLiveFetch) / 1000) : null,
     lastWriteError: lastForexFactoryWriteError,
+    lastFeedError: lastForexFactoryFeedError,
   });
 });
 
