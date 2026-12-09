@@ -118,6 +118,14 @@ export interface TradingSignal {
   isBeHitAfterTp2?: boolean;
   isEntryTriggered?: boolean;
   mt5Placed?: boolean;
+  /** Real level (swing high/low or order block) behind the pending entry. */
+  structureLevel?: number;
+  structureKind?: 'SWING_LOW' | 'SWING_HIGH' | 'BULLISH_OB' | 'BEARISH_OB' | 'MARKET' | 'NONE';
+  structureSource?: string;
+  /** Higher timeframe trend used by the counter-trend filter. */
+  htfTrend?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  htfTimeframe?: string;
+  htfSource?: string;
   mt5PlacedAt?: string;
   ninjaTraderPlaced?: boolean;
   ninjaTraderPlacedAt?: string;
@@ -309,7 +317,7 @@ export interface ScheduledExecutionLog {
   signalType?: string;
   executionType?: string;
   targetAccounts?: string[];
-  status: 'SUCCESS' | 'MARKET_CLOSED' | 'ERROR';
+  status: 'SUCCESS' | 'MARKET_CLOSED' | 'ERROR' | 'FILTERED';
   message?: string;
 }
 

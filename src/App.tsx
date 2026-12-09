@@ -2455,6 +2455,12 @@ export default function App() {
           const errData = await res.json().catch(() => ({}));
           if (errData.error === 'MISSING_GEMINI_API_KEY' && !isAdmin) {
             setIsKeysModalOpen(true);
+          } else if (errData.error === 'SIGNAL_FILTERED') {
+            alert(
+              lang === 'ro'
+                ? errData.message || 'Semnal blocat de filtrele de trend.'
+                : errData.messageEn || 'Signal blocked by the trend filters.'
+            );
           }
         }
       } catch (err) {

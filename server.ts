@@ -2616,6 +2616,357 @@ function getTimeframeATR(baseDailyATR?: number, timeframe?: string, currentPrice
   return Number((rawATR * tfFactor).toFixed(decimals));
 }
 
+// ---------------------------------------------------------------------------
+// MARKET STRUCTURE RULES (live signal engine)
+// Rule 1: a pending entry sits on a real level (swing high/low or order block),
+//         not on a fixed ATR offset.
+// Rule 2: a setup that goes against the higher timeframe trend is not published.
+// Levels come from real Yahoo Finance candles. They are moved onto the live quote
+// with the difference (basis) between the newest candle close and the quote, so a
+// futures feed (GC=F) can put levels on spot gold (XAU/USD). Swings use closed
+// bars only; the basis uses the newest bar, open or closed.
+// ---------------------------------------------------------------------------
+type StructureCandle = { time: number; open: number; high: number; low: number; close: number };
+type StructureLevelKind = 'SWING_LOW' | 'SWING_HIGH' | 'BULLISH_OB' | 'BEARISH_OB';
+type StructureLevel = { price: number; kind: StructureLevelKind };
+type HtfTrend = 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+
+interface LiveMarketStructure {
+  available: boolean;
+  source: string;
+  timeframe: string;
+  htfTimeframe: string;
+  htfTrend: HtfTrend;
+  htfSource: string;
+  atr: number;
+  basis: number;
+  basisReference: number;
+  basisFrom: string;
+  levels: StructureLevel[];
+}
+
+const STRUCTURE_YAHOO_SYMBOLS: Record<string, string> = {
+  NASDAQ: '^NDX',
+  SPX500: '^GSPC',
+  DOW_JONES: '^DJI',
+  NQ_F: 'NQ=F',
+  ES_F: 'ES=F',
+  YM_F: 'YM=F',
+  GOLD: 'GC=F',
+  GC_F: 'GC=F',
+  EURUSD: 'EURUSD=X',
+  GBPUSD: 'GBPUSD=X',
+  USDJPY: 'USDJPY=X',
+};
+
+const STRUCTURE_FETCH_PLANS: Record<string, { interval: string; range: string; aggregateSeconds?: number }> = {
+  '1m': { interval: '1m', range: '5d' },
+  '5m': { interval: '5m', range: '5d' },
+  '15m': { interval: '15m', range: '1mo' },
+  '1h': { interval: '1h', range: '3mo' },
+  '4h': { interval: '1h', range: '6mo', aggregateSeconds: 14400 },
+  '1d': { interval: '1d', range: '1y' },
+};
+
+const structureFetchCache: Record<string, { at: number; candles: StructureCandle[] }> = {};
+const STRUCTURE_CACHE_MS = 120_000;
+
+function signalDecimals(instrumentId: string, price: number): number {
+  if (instrumentId === 'EURUSD' || instrumentId === 'GBPUSD' || (price > 0 && price < 5)) return 5;
+  if (instrumentId === 'USDJPY' || (price >= 50 && price < 300)) return 3;
+  return 2;
+}
+
+function higherTimeframeOf(timeframe: string): string {
+  const tf = (timeframe || '1h').toLowerCase();
+  if (tf === '1m' || tf === '5m' || tf === '15m') return '1h';
+  if (tf === '1h') return '4h';
+  return '1d';
+}
+
+function aggregateStructureCandles(candles: StructureCandle[], seconds: number): StructureCandle[] {
+  const buckets = new Map<number, StructureCandle[]>();
+  for (const c of candles) {
+    const key = Math.floor(c.time / seconds) * seconds;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key)!.push(c);
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([time, group]) => ({
+      time,
+      open: group[0].open,
+      high: Math.max(...group.map((c) => c.high)),
+      low: Math.min(...group.map((c) => c.low)),
+      close: group[group.length - 1].close,
+    }));
+}
+
+async function fetchStructureCandles(symbol: string, timeframe: string): Promise<StructureCandle[]> {
+  const tf = (timeframe || '1h').toLowerCase();
+  const plan = STRUCTURE_FETCH_PLANS[tf];
+  if (!plan) return [];
+  const key = `${symbol}|${tf}`;
+  const cached = structureFetchCache[key];
+  if (cached && Date.now() - cached.at < STRUCTURE_CACHE_MS) return cached.candles;
+
+  try {
+    const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${plan.interval}&range=${plan.range}`;
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(6000),
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      },
+    });
+    if (!res.ok) return cached?.candles || [];
+    const data = await res.json();
+    const result = data.chart?.result?.[0];
+    const stamps: number[] = result?.timestamp || [];
+    const q = result?.indicators?.quote?.[0] || {};
+
+    let candles: StructureCandle[] = [];
+    for (let i = 0; i < stamps.length; i++) {
+      const o = q.open?.[i];
+      const h = q.high?.[i];
+      const l = q.low?.[i];
+      const c = q.close?.[i];
+      if ([o, h, l, c].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+        candles.push({ time: stamps[i], open: o, high: h, low: l, close: c });
+      }
+    }
+
+    if (plan.aggregateSeconds && candles.length > 0) {
+      candles = aggregateStructureCandles(candles, plan.aggregateSeconds);
+    }
+    candles = candles.slice(-120);
+
+    if (candles.length > 0) {
+      structureFetchCache[key] = { at: Date.now(), candles };
+      return candles;
+    }
+    return cached?.candles || [];
+  } catch (err) {
+    return cached?.candles || [];
+  }
+}
+
+function computeHtfTrend(candles: StructureCandle[]): { trend: HtfTrend; reason: string } {
+  if (candles.length < 30) return { trend: 'NEUTRAL', reason: 'not enough candles' };
+  const closes = candles.map((c) => c.close);
+  const last = closes[closes.length - 1];
+  const ema20 = calculateEMA(closes, 20);
+  const ema50 = calculateEMA(closes, 50);
+  const past = closes[Math.max(0, closes.length - 11)];
+  const cmp = (a: number, b: number) => (a > b ? 1 : a < b ? -1 : 0);
+
+  let score = 0;
+  let used = 0;
+  if (ema20 > 0) {
+    score += cmp(last, ema20);
+    used++;
+    if (ema50 > 0) {
+      score += cmp(ema20, ema50);
+      used++;
+    }
+  }
+  score += cmp(last, past);
+  used++;
+
+  const trend: HtfTrend = used >= 2 && Math.abs(score) >= 2 ? (score > 0 ? 'BULLISH' : 'BEARISH') : 'NEUTRAL';
+  return {
+    trend,
+    reason: `close ${last} vs EMA20 ${ema20}, EMA50 ${ema50}, 10 bars ago ${past}`,
+  };
+}
+
+function findSwingPivots(candles: StructureCandle[], strength = 2): { highs: number[]; lows: number[] } {
+  const highs: number[] = [];
+  const lows: number[] = [];
+  for (let i = strength; i < candles.length - strength; i++) {
+    let isHigh = true;
+    let isLow = true;
+    for (let j = 1; j <= strength; j++) {
+      if (candles[i].high <= candles[i - j].high || candles[i].high <= candles[i + j].high) isHigh = false;
+      if (candles[i].low >= candles[i - j].low || candles[i].low >= candles[i + j].low) isLow = false;
+    }
+    if (isHigh) highs.push(candles[i].high);
+    if (isLow) lows.push(candles[i].low);
+  }
+  return { highs, lows };
+}
+
+// Order block: the last opposing candle before a displacement candle (body >= 1 ATR).
+// BUY limit uses the block high, SELL limit uses the block low: the first touch of the zone.
+function findOrderBlocks(candles: StructureCandle[], atr: number): { bullish: StructureLevel[]; bearish: StructureLevel[] } {
+  const bullish: StructureLevel[] = [];
+  const bearish: StructureLevel[] = [];
+  if (!atr || atr <= 0) return { bullish, bearish };
+
+  for (let i = 0; i < candles.length - 1; i++) {
+    const c = candles[i];
+    const isDown = c.close < c.open;
+    const isUp = c.close > c.open;
+    for (let k = 1; k <= 2 && i + k < candles.length; k++) {
+      const n = candles[i + k];
+      if (isDown && n.close > c.high && n.close - n.open >= atr) {
+        bullish.push({ price: c.high, kind: 'BULLISH_OB' });
+        break;
+      }
+      if (isUp && n.close < c.low && n.open - n.close >= atr) {
+        bearish.push({ price: c.low, kind: 'BEARISH_OB' });
+        break;
+      }
+    }
+  }
+  return { bullish: bullish.slice(-10), bearish: bearish.slice(-10) };
+}
+
+async function getLiveMarketStructure(instrumentId: string, timeframe: string, quote: any): Promise<LiveMarketStructure> {
+  const price = Number(quote?.price) || 0;
+  const decimals = signalDecimals(instrumentId, price);
+  const htfTimeframe = higherTimeframeOf(timeframe);
+
+  const base: LiveMarketStructure = {
+    available: false,
+    source: 'unavailable',
+    timeframe,
+    htfTimeframe,
+    htfTrend: quote?.trend === 'BULLISH' || quote?.trend === 'BEARISH' ? quote.trend : 'NEUTRAL',
+    htfSource: quote?.trend ? 'daily quote trend' : 'missing',
+    atr: 0,
+    basis: 0,
+    basisReference: 0,
+    basisFrom: 'unavailable',
+    levels: [],
+  };
+
+  const symbol = STRUCTURE_YAHOO_SYMBOLS[instrumentId];
+  if (!symbol || price <= 0) return base;
+
+  const [rawTf, rawHtf] = await Promise.all([
+    fetchStructureCandles(symbol, timeframe),
+    fetchStructureCandles(symbol, htfTimeframe),
+  ]);
+
+  const isDaily = (timeframe || '').toLowerCase() === '1d';
+  // Swings and order blocks come from closed bars only: the bar that is still
+  // printing has no confirmed high/low yet. On 4h this bar lasts up to 4 hours.
+  const tfCandles = isDaily ? rawTf : rawTf.slice(0, -1);
+
+  // Real higher timeframe candles win over the daily quote trend, even when they say NEUTRAL.
+  const htf = computeHtfTrend(rawHtf);
+  if (rawHtf.length >= 30) {
+    base.htfTrend = htf.trend;
+    base.htfSource = `real ${htfTimeframe} candles`;
+  }
+
+  if (tfCandles.length < 24) return base;
+
+  // The basis moves real levels onto the live quote, so it must come from the
+  // newest candle, not from the last closed one. On 4h the last closed bar can
+  // be hours old: its close would carry the whole move since then into the
+  // basis and shift every level by that move.
+  const newestCandle = rawTf[rawTf.length - 1];
+  const basisReference = newestCandle?.close ?? tfCandles[tfCandles.length - 1].close;
+  const basisFrom = newestCandle ? `latest ${timeframe} candle` : 'last closed candle';
+  const basis = Number((price - basisReference).toFixed(decimals));
+  // A feed for another contract, or a stale one, must not move levels onto the quote.
+  if (!Number.isFinite(basis) || Math.abs(basis) / price > 0.03) return base;
+
+  const atr = calculateATR(
+    tfCandles.map((c) => c.high),
+    tfCandles.map((c) => c.low),
+    tfCandles.map((c) => c.close),
+    14
+  );
+  const { highs, lows } = findSwingPivots(tfCandles, 2);
+  const blocks = findOrderBlocks(tfCandles, atr);
+
+  const shifted = [
+    ...lows.map((p) => ({ price: p, kind: 'SWING_LOW' as StructureLevelKind })),
+    ...highs.map((p) => ({ price: p, kind: 'SWING_HIGH' as StructureLevelKind })),
+    ...blocks.bullish,
+    ...blocks.bearish,
+  ]
+    .map((l) => ({ price: Number((l.price + basis).toFixed(decimals)), kind: l.kind }))
+    .filter((l) => l.price > 0 && Math.abs(l.price - price) / price < 0.05)
+    .sort((a, b) => a.price - b.price);
+
+  // One level per price zone.
+  const unique: StructureLevel[] = [];
+  const minGap = Math.max(10 ** -decimals, atr * 0.1);
+  for (const lvl of shifted) {
+    if (!unique.some((u) => Math.abs(u.price - lvl.price) < minGap)) unique.push(lvl);
+  }
+
+  console.log(
+    `[Structure] ${instrumentId} ${timeframe}: basis=${basis} from ${basisFrom} (ref ${basisReference.toFixed(decimals)}), levels=${unique.length}, atr=${atr}`
+  );
+
+  return {
+    ...base,
+    available: true,
+    source: `yahoo ${symbol}`,
+    atr,
+    basis,
+    basisReference: Number(basisReference.toFixed(decimals)),
+    basisFrom,
+    levels: unique,
+  };
+}
+
+// Rule 1: choose the nearest real level on the correct side of the market price.
+function pickStructureEntry(
+  structure: LiveMarketStructure | null | undefined,
+  price: number,
+  isBuy: boolean,
+  executionType: string,
+  tfATR: number,
+  decimals: number
+): { entry: number; level: number; kind: string } | null {
+  if (!structure?.available || !price) return null;
+
+  const exec = String(executionType || '').toUpperCase();
+  if (exec.includes('MARKET')) {
+    return { entry: Number(price.toFixed(decimals)), level: price, kind: 'MARKET' };
+  }
+
+  const atr = tfATR > 0 ? tfATR : structure.atr;
+  if (!atr || atr <= 0 || structure.levels.length === 0) return null;
+
+  const isStop = exec.includes('STOP');
+  const minGap = atr * 0.1;
+  const maxDistance = atr * (isStop ? 1.5 : 2.0);
+
+  // A buy limit waits below the market, a buy stop waits above it (the reverse for sells).
+  const wantAbove = isStop ? isBuy : !isBuy;
+  // A limit entry uses demand (swing low, bullish block) for a buy and supply for a sell.
+  // A stop entry uses the broken swing high for a buy and the broken swing low for a sell.
+  const allowedKinds: StructureLevelKind[] = isStop
+    ? isBuy ? ['SWING_HIGH'] : ['SWING_LOW']
+    : isBuy ? ['SWING_LOW', 'BULLISH_OB'] : ['SWING_HIGH', 'BEARISH_OB'];
+  const candidates = structure.levels.filter(
+    (l) => allowedKinds.includes(l.kind) && (wantAbove ? l.price > price + minGap : l.price < price - minGap)
+  );
+  if (candidates.length === 0) return null;
+
+  const level = candidates.reduce((a, b) =>
+    wantAbove ? (b.price < a.price ? b : a) : b.price > a.price ? b : a
+  );
+
+  if (Math.abs(level.price - price) > maxDistance) return null;
+
+  // A limit order sits just on the level; a stop order sits just past the breakout level.
+  const buffer = atr * 0.05;
+  const entry = isBuy ? level.price + buffer : level.price - buffer;
+  return { entry: Number(entry.toFixed(decimals)), level: level.price, kind: level.kind };
+}
+
+function trendBlocksTrade(trend: HtfTrend, isBuy: boolean): boolean {
+  return (trend === 'BEARISH' && isBuy) || (trend === 'BULLISH' && !isBuy);
+}
+
 function formatVolume(vol: number): string {
   if (!vol || isNaN(vol)) return 'N/A';
   if (vol >= 1e9) return `${(vol / 1e9).toFixed(1)}B`;
@@ -6806,10 +7157,10 @@ app.post('/api/generate-ai-signal', async (req, res) => {
       }
 
       if (isAdmin) {
-        const rawSignal = buildDeterministicSignal(validId, timeframe, quote, strategy, isEn);
-        const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr, tp1PartialBe);
-        await attachSignalToUser(req, signal);
-        return res.json({ signal });
+        const governed = await generateGovernedSignal(validId, timeframe, quote, strategy, isEn, tp1PartialBe);
+        if ('rejection' in governed) return res.status(409).json(governed.rejection);
+        await attachSignalToUser(req, governed.signal);
+        return res.json({ signal: governed.signal });
       }
 
       return res.status(400).json({
@@ -6828,6 +7179,8 @@ app.post('/api/generate-ai-signal', async (req, res) => {
     const currentTfATR = getTimeframeATR(baseDailyATR, timeframe, quote.price);
 
     try {
+        // Real structure for rule 1 (entry levels) and rule 2 (higher timeframe trend).
+        const liveStructure = await getLiveMarketStructure(validId, timeframe, quote);
         const prompt = `You are a senior institutional trader & quantitative analyst analyzing ${quote.name} (${quote.symbol}).
 CRITICAL BILINGUAL REQUIREMENT: You MUST generate BOTH Romanian AND English text for titles, summaries, and rationales.
 - titleRo, summaryRo, rationaleRo MUST be written in professional Romanian.
@@ -6867,6 +7220,10 @@ As an institutional quantitative analyst, you MUST provide precise trade executi
    - MANDATORY: "entryPrice" MUST be placed strictly BELOW $${quote.price}.
 5. "Market Execution" -> WHEN TO USE: An aggressive impulse candle with massive tick volume momentum is in progress right at this second ($${quote.price}), where waiting for a pullback would result in missing the entire move.
    - MANDATORY: "entryPrice" is set to $${quote.price}.
+
+INSTITUTIONAL RULES (HARD, both are mandatory):
+1. A pending entry (Limit or Stop) MUST sit on a real level: a confirmed swing high/low or an order block from the recent candles. A round ATR offset without a real level is invalid.
+2. Trade only with the higher timeframe trend. If the trend opposes your setup, do not send a counter-trend trade.
 
 STRATEGY FOCUS EVALUATION:
 The user selected strategy is: "${strategy}".
@@ -6974,7 +7331,39 @@ Generate valid JSON output:
         }
 
         const executionType = calculateExecutionType(signalType, entryPrice, quote.price, parsedData.executionType);
+
+        // Rule 1: put the AI entry on a real level when a real level is close to its choice.
+        let aiStructureLevel: number | null = null;
+        if (liveStructure.available) {
+          const picked = pickStructureEntry(liveStructure, quote.price, isBuy, executionType, currentTfATR, decimals);
+          if (picked && Math.abs(picked.entry - entryPrice) <= currentTfATR * 1.2) {
+            entryPrice = Number(picked.entry.toFixed(decimals));
+            aiStructureLevel = picked.level;
+          }
+        }
+
+        // Rule 2: no counter-trend signal against the higher timeframe.
+        if (trendBlocksTrade(liveStructure.htfTrend, isBuy)) {
+          return res.status(409).json({
+            error: 'SIGNAL_FILTERED',
+            filter: 'HTF_TREND',
+            message: `Semnal blocat: trendul ${liveStructure.htfTimeframe.toUpperCase()} este ${liveStructure.htfTrend}, iar ordinul este ${isBuy ? 'BUY' : 'SELL'} (${quote.symbol}).`,
+            messageEn: `Signal blocked: the ${liveStructure.htfTimeframe.toUpperCase()} trend is ${liveStructure.htfTrend} and the order is ${isBuy ? 'BUY' : 'SELL'} (${quote.symbol}).`,
+            detail: `htf source: ${liveStructure.htfSource}`,
+          });
+        }
+
         const slDist = calculateDynamicInstrumentTimeframeSL(validId, quote.symbol, timeframe, quote.price);
+
+        // The title may name a level only when the entry sits on one. A title from the
+        // AI that names a level, while the entry comes from the ATR offset, is replaced.
+        const aiTitles = buildSignalTitles(executionType, quote.symbol, aiStructureLevel !== null);
+        const aiTitleRo = parsedData.titleRo || parsedData.title;
+        const aiTitleEn = parsedData.titleEn || parsedData.title;
+        const finalTitleRo =
+          aiStructureLevel === null && aiTitleRo && titleClaimsLevel(aiTitleRo) ? aiTitles.ro : aiTitleRo || aiTitles.ro;
+        const finalTitleEn =
+          aiStructureLevel === null && aiTitleEn && titleClaimsLevel(aiTitleEn) ? aiTitles.en : aiTitleEn || aiTitles.en;
 
         const generatedSignal = {
           id: `sig_${Date.now()}_${validId.toLowerCase()}`,
@@ -6998,9 +7387,9 @@ Generate valid JSON output:
           status: 'ACTIVE' as const,
           outcomeStatus: 'PENDING' as const,
           firstHitMilestone: 'PENDING' as const,
-          title: parsedData.titleRo || parsedData.titleEn || parsedData.title || `Semnal Real ${quote.symbol}`,
-          titleRo: parsedData.titleRo || parsedData.title || `Semnal Real ${quote.symbol}`,
-          titleEn: parsedData.titleEn || parsedData.title || `Live Signal ${quote.symbol}`,
+          title: finalTitleRo,
+          titleRo: finalTitleRo,
+          titleEn: finalTitleEn,
           summary: parsedData.summaryRo || parsedData.summaryEn || parsedData.summary || `Analiză pe prețul actual de $${quote.price} (${executionType}).`,
           summaryRo: parsedData.summaryRo || parsedData.summary || `Analiză pe prețul actual de $${quote.price} (${executionType}).`,
           summaryEn: parsedData.summaryEn || parsedData.summary || `Analysis on live price $${quote.price} (${executionType}).`,
@@ -7016,6 +7405,10 @@ Generate valid JSON output:
           },
           macroFactors: parsedData.macroFactors || (isEn ? ['FED Interest Rate Policy', 'US Treasury Yields'] : ['Politică monetară FED', 'Randamente US Treasury']),
           createdAt: new Date().toISOString(),
+          htfTrend: liveStructure.htfTrend,
+          htfTimeframe: liveStructure.htfTimeframe,
+          htfSource: liveStructure.htfSource,
+          structureSource: liveStructure.source,
         };
 
         const validated = validateAndFixSignalPrices(generatedSignal, quote.price, quote.atr, tp1PartialBe);
@@ -7025,10 +7418,10 @@ Generate valid JSON output:
         console.warn('Gemini AI generation warning, falling back to deterministic signal:', aiErr);
       }
 
-    const rawSignal = buildDeterministicSignal(validId, timeframe, quote, strategy, isEn);
-    const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr, tp1PartialBe);
-    await attachSignalToUser(req, signal);
-    return res.json({ signal });
+    const governed = await generateGovernedSignal(validId, timeframe, quote, strategy, isEn, tp1PartialBe);
+    if ('rejection' in governed) return res.status(409).json(governed.rejection);
+    await attachSignalToUser(req, governed.signal);
+    return res.json({ signal: governed.signal });
   } catch (error: any) {
     console.error('AI signal generation error:', error);
     res.status(500).json({ error: 'Eroare la generarea semnalului AI.' });
@@ -7144,14 +7537,55 @@ function buildFallback3StepRationale(quote: any, instrumentId: string, timeframe
   }
 }
 
+// A title may name a support, resistance or breakout only when the entry sits on a real level.
+// When the entry comes from the ATR offset, the title says so.
+const LEVEL_CLAIM_PATTERN = /suport|rezisten|support|resistance|breakout|spargere|\bzon[aă]\b|\bzones?\b|order block/i;
+
+function titleClaimsLevel(title: string): boolean {
+  return LEVEL_CLAIM_PATTERN.test(title || '');
+}
+
+function buildSignalTitles(
+  executionType: string,
+  symbol: string,
+  hasLevel: boolean
+): { ro: string; en: string } {
+  const isBuy = executionType.includes('BUY');
+  if (executionType === 'BUY LIMIT') {
+    return hasLevel
+      ? { ro: `Pullback Buy Limit la Suport (${symbol})`, en: `Support Pullback Buy Limit (${symbol})` }
+      : { ro: `Buy Limit la Nivelul ATR (${symbol})`, en: `Buy Limit at ATR Level (${symbol})` };
+  }
+  if (executionType === 'SELL LIMIT') {
+    return hasLevel
+      ? { ro: `Reversal Sell Limit la Rezistență (${symbol})`, en: `Resistance Reversal Sell Limit (${symbol})` }
+      : { ro: `Sell Limit la Nivelul ATR (${symbol})`, en: `Sell Limit at ATR Level (${symbol})` };
+  }
+  if (executionType === 'BUY STOP') {
+    return hasLevel
+      ? { ro: `Breakout Buy Stop (${symbol})`, en: `Breakout Buy Stop (${symbol})` }
+      : { ro: `Buy Stop la Nivelul ATR (${symbol})`, en: `Buy Stop at ATR Level (${symbol})` };
+  }
+  if (executionType === 'SELL STOP') {
+    return hasLevel
+      ? { ro: `Breakout Sell Stop (${symbol})`, en: `Breakout Sell Stop (${symbol})` }
+      : { ro: `Sell Stop la Nivelul ATR (${symbol})`, en: `Sell Stop at ATR Level (${symbol})` };
+  }
+  return {
+    ro: `Execuție Imediată ${isBuy ? 'BUY' : 'SELL'} (${symbol})`,
+    en: `Market Execution ${isBuy ? 'BUY' : 'SELL'} (${symbol})`,
+  };
+}
+
 // Deterministic Helper based strictly on real quote data
 function buildDeterministicSignal(
   instrumentId: 'NASDAQ' | 'SPX500' | 'DOW_JONES' | 'GOLD' | 'NQ_F' | 'ES_F' | 'YM_F' | 'GC_F' | 'EURUSD' | 'GBPUSD' | 'USDJPY',
   timeframe: string,
   quote: any,
   strategy: string,
-  isEn = false
-) {
+  isEn = false,
+  structure?: LiveMarketStructure | null
+): any | null {
   const isGold = instrumentId === 'GOLD' || instrumentId === 'GC_F';
   const isForex5 = instrumentId === 'EURUSD' || instrumentId === 'GBPUSD';
   const isForex3 = instrumentId === 'USDJPY';
@@ -7242,39 +7676,69 @@ function buildDeterministicSignal(
   }
 
   const isBuy = executionType.includes('BUY');
+
+  // Rule 1: a pending order is placed on a real swing level or order block.
+  // When no real level sits close enough, the entry stays on the ATR offset.
+  let structureLevel: number | null = null;
+  let structureKind = 'NONE';
+  if (structure?.available) {
+    const picked = pickStructureEntry(structure, quote.price, isBuy, executionType, tfATR, decimals);
+    if (picked) {
+      entry = Number(picked.entry.toFixed(decimals));
+      structureLevel = picked.level;
+      structureKind = picked.kind;
+      console.log(
+        `[Structure] ${instrumentId} ${timeframe}: ${executionType} entry ${entry.toFixed(decimals)} on ${picked.kind} ${picked.level.toFixed(decimals)} (price ${quote.price})`
+      );
+    } else {
+      console.log(
+        `[Structure] ${instrumentId} ${timeframe}: no level near, ATR entry ${entry.toFixed(decimals)} (atr=${tfATR.toFixed(decimals)})`
+      );
+    }
+  }
+
   const slDist = calculateDynamicInstrumentTimeframeSL(instrumentId, quote.symbol, timeframe, quote.price);
   const sl = Number((isBuy ? entry - slDist : entry + slDist).toFixed(decimals));
   const tp1 = Number((isBuy ? entry + slDist * 1.2 : entry - slDist * 1.2).toFixed(decimals));
   const tp2 = Number((isBuy ? entry + slDist * 2.2 : entry - slDist * 2.2).toFixed(decimals));
 
-  let titleRo = `Semnal ${executionType} (${quote.symbol})`;
-  let titleEn = `Live ${executionType} Signal (${quote.symbol})`;
+  // The title and the summary name the real level when the entry sits on one,
+  // and the ATR offset otherwise.
+  const signalTitles = buildSignalTitles(executionType, quote.symbol, structureLevel !== null);
+  const titleRo = signalTitles.ro;
+  const titleEn = signalTitles.en;
   let summaryRo = `Configurație ${executionType} validată pe cotatorul real. Preț piață: $${quote.price}, Nivel Ordin: $${entry}.`;
   let summaryEn = `Validated ${executionType} setup on live feed. Market: $${quote.price}, Order Level: $${entry}.`;
 
   if (executionType === 'BUY LIMIT') {
-    titleRo = `Pullback Buy Limit la Suport (${quote.symbol})`;
-    titleEn = `Support Pullback Buy Limit (${quote.symbol})`;
-    summaryRo = `Ordin Buy Limit plasat la zona cheie de suport de $${entry} (sub prețul actual de $${quote.price}). Se anticipează atingerea zonei și reversal ascendent.`;
-    summaryEn = `Buy Limit order placed at key support zone $${entry} (below live price $${quote.price}). Anticipating zone tap and upward reversal.`;
+    summaryRo = structureLevel !== null
+      ? `Ordin Buy Limit plasat la zona cheie de suport de $${entry} (sub prețul actual de $${quote.price}). Se anticipează atingerea zonei și reversal ascendent.`
+      : `Ordin Buy Limit plasat la nivelul ATR de $${entry} (sub prețul actual de $${quote.price}), fără un nivel real apropiat.`;
+    summaryEn = structureLevel !== null
+      ? `Buy Limit order placed at key support zone $${entry} (below live price $${quote.price}). Anticipating zone tap and upward reversal.`
+      : `Buy Limit order placed at the ATR level $${entry} (below live price $${quote.price}), with no real level nearby.`;
   } else if (executionType === 'SELL LIMIT') {
-    titleRo = `Reversal Sell Limit la Rezistență (${quote.symbol})`;
-    titleEn = `Resistance Reversal Sell Limit (${quote.symbol})`;
-    summaryRo = `Ordin Sell Limit plasat la zona cheie de rezistență de $${entry} (peste prețul actual de $${quote.price}). Se anticipează atingerea zonei și reversal descendent.`;
-    summaryEn = `Sell Limit order placed at key resistance zone $${entry} (above live price $${quote.price}). Anticipating zone tap and downward reversal.`;
+    summaryRo = structureLevel !== null
+      ? `Ordin Sell Limit plasat la zona cheie de rezistență de $${entry} (peste prețul actual de $${quote.price}). Se anticipează atingerea zonei și reversal descendent.`
+      : `Ordin Sell Limit plasat la nivelul ATR de $${entry} (peste prețul actual de $${quote.price}), fără un nivel real apropiat.`;
+    summaryEn = structureLevel !== null
+      ? `Sell Limit order placed at key resistance zone $${entry} (above live price $${quote.price}). Anticipating zone tap and downward reversal.`
+      : `Sell Limit order placed at the ATR level $${entry} (above live price $${quote.price}), with no real level nearby.`;
   } else if (executionType === 'BUY STOP') {
-    titleRo = `Breakout Buy Stop (${quote.symbol})`;
-    titleEn = `Breakout Buy Stop (${quote.symbol})`;
-    summaryRo = `Ordin Buy Stop plasat la spargerea rezistenței la $${entry} (preț piață: $${quote.price}). Se confirmă continuarea trendului.`;
-    summaryEn = `Buy Stop order placed on resistance breakout at $${entry} (market price: $${quote.price}). Trend continuation confirmed.`;
+    summaryRo = structureLevel !== null
+      ? `Ordin Buy Stop plasat la spargerea rezistenței la $${entry} (preț piață: $${quote.price}). Se confirmă continuarea trendului.`
+      : `Ordin Buy Stop plasat la nivelul ATR de $${entry} (preț piață: $${quote.price}), fără un nivel real apropiat.`;
+    summaryEn = structureLevel !== null
+      ? `Buy Stop order placed on resistance breakout at $${entry} (market price: $${quote.price}). Trend continuation confirmed.`
+      : `Buy Stop order placed at the ATR level $${entry} (market price: $${quote.price}), with no real level nearby.`;
   } else if (executionType === 'SELL STOP') {
-    titleRo = `Breakout Sell Stop (${quote.symbol})`;
-    titleEn = `Breakout Sell Stop (${quote.symbol})`;
-    summaryRo = `Ordin Sell Stop plasat la spargerea suportului la $${entry} (preț piață: $${quote.price}). Se confirmă continuarea descendentă.`;
-    summaryEn = `Sell Stop order placed on support breakdown at $${entry} (market price: $${quote.price}). Downward continuation confirmed.`;
+    summaryRo = structureLevel !== null
+      ? `Ordin Sell Stop plasat la spargerea suportului la $${entry} (preț piață: $${quote.price}). Se confirmă continuarea descendentă.`
+      : `Ordin Sell Stop plasat la nivelul ATR de $${entry} (preț piață: $${quote.price}), fără un nivel real apropiat.`;
+    summaryEn = structureLevel !== null
+      ? `Sell Stop order placed on support breakdown at $${entry} (market price: $${quote.price}). Downward continuation confirmed.`
+      : `Sell Stop order placed at the ATR level $${entry} (market price: $${quote.price}), with no real level nearby.`;
   } else if (executionType === 'BUY MARKET' || executionType === 'SELL MARKET') {
-    titleRo = `Execuție Imediată ${isBuy ? 'BUY' : 'SELL'} (${quote.symbol})`;
-    titleEn = `Market Execution ${isBuy ? 'BUY' : 'SELL'} (${quote.symbol})`;
     summaryRo = `Ordin de piață executat imediat la cotația actuală de $${quote.price} pe baza impulsului activ de volum.`;
     summaryEn = `Market order triggered immediately at live quote $${quote.price} on active volume momentum.`;
   }
@@ -7328,9 +7792,64 @@ function buildDeterministicSignal(
           'Fluxuri de lichiditate din sesiunile principale de tranzacționare',
         ],
     createdAt: new Date().toISOString(),
+    htfTrend: structure?.htfTrend,
+    htfTimeframe: structure?.htfTimeframe,
+    htfSource: structure?.htfSource,
+    structureSource: structure?.source,
+    structureLevel: structureLevel ?? undefined,
+    structureKind: structureLevel !== null ? structureKind : undefined,
   };
 
   return validateAndFixSignalPrices(rawDetSig, quote.price, quote.atr);
+}
+
+// Applies rule 1 and rule 2 to the deterministic engine and returns one result:
+// either a published signal, or the reason why no signal is published.
+type SignalRejection = {
+  error: 'SIGNAL_FILTERED';
+  filter: 'HTF_TREND' | 'INVALID_PRICES';
+  message: string;
+  messageEn: string;
+  detail: string;
+};
+
+async function generateGovernedSignal(
+  instrumentId: 'NASDAQ' | 'SPX500' | 'DOW_JONES' | 'GOLD' | 'NQ_F' | 'ES_F' | 'YM_F' | 'GC_F' | 'EURUSD' | 'GBPUSD' | 'USDJPY',
+  timeframe: string,
+  quote: any,
+  strategy: string,
+  isEn: boolean,
+  tp1PartialBe: boolean
+): Promise<{ signal: any } | { rejection: SignalRejection }> {
+  const structure = await getLiveMarketStructure(instrumentId, timeframe, quote);
+  const raw = buildDeterministicSignal(instrumentId, timeframe, quote, strategy, isEn, structure);
+
+  if (!raw) {
+    return {
+      rejection: {
+        error: 'SIGNAL_FILTERED',
+        filter: 'INVALID_PRICES',
+        message: `Semnal blocat: prețurile semnalului nu au putut fi validate pentru ${quote.symbol}.`,
+        messageEn: `Signal blocked: the signal prices could not be validated for ${quote.symbol}.`,
+        detail: `price=${quote.price} atr=${quote.atr} structure=${structure.available ? 'available' : 'unavailable'}`,
+      },
+    };
+  }
+
+  const isBuy = String(raw.executionType || '').toUpperCase().includes('BUY');
+  if (trendBlocksTrade(structure.htfTrend, isBuy)) {
+    return {
+      rejection: {
+        error: 'SIGNAL_FILTERED',
+        filter: 'HTF_TREND',
+        message: `Semnal blocat: trendul ${structure.htfTimeframe.toUpperCase()} este ${structure.htfTrend}, iar ordinul este ${isBuy ? 'BUY' : 'SELL'} (${quote.symbol}).`,
+        messageEn: `Signal blocked: the ${structure.htfTimeframe.toUpperCase()} trend is ${structure.htfTrend} and the order is ${isBuy ? 'BUY' : 'SELL'} (${quote.symbol}).`,
+        detail: `htf source: ${structure.htfSource}`,
+      },
+    };
+  }
+
+  return { signal: validateAndFixSignalPrices(raw, quote.price, quote.atr, tp1PartialBe) };
 }
 
 // Regenerate user MT5 API key endpoint (Only on explicit user request)
@@ -7616,8 +8135,9 @@ app.post('/api/user/trade-schedule/test-trigger', async (req, res) => {
       return res.status(503).json({ error: 'Cotația de piață este indisponibilă momentan.' });
     }
 
-    const rawSignal = buildDeterministicSignal(instrumentId, timeframe, quote, strategy, false);
-    const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr, user?.riskSettings?.tp1PartialBe === true);
+    const governed = await generateGovernedSignal(instrumentId, timeframe, quote, strategy, false, user?.riskSettings?.tp1PartialBe === true);
+    if ('rejection' in governed) return res.status(409).json(governed.rejection);
+    const signal = governed.signal;
     signal.userId = user.id;
     signal.targetAccounts = Array.isArray(targetAccounts) && targetAccounts.length > 0 ? targetAccounts : ['all'];
     signal.placedAccounts = {};
@@ -10565,8 +11085,23 @@ async function startServer() {
                 const tf = item.timeframe || '1h';
                 const strat = item.strategy || 'Auto Smart Structure';
 
-                const rawSignal = buildDeterministicSignal(item.instrumentId, tf, quote, strat, false);
-                const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr, user?.riskSettings?.tp1PartialBe === true);
+                const governed = await generateGovernedSignal(item.instrumentId, tf, quote, strat, false, user?.riskSettings?.tp1PartialBe === true);
+                if ('rejection' in governed) {
+                  console.log(`[Trade Scheduler] ⛔ Skipped ${item.instrumentId} for ${user.username}: ${governed.rejection.filter} - ${governed.rejection.message}`);
+                  scheduler.logs = scheduler.logs || [];
+                  scheduler.logs.unshift({
+                    id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                    timestamp: new Date().toISOString(),
+                    timeSlot: s.time,
+                    instrumentId: item.instrumentId,
+                    status: 'FILTERED',
+                    message: governed.rejection.message,
+                  });
+                  scheduler.logs = scheduler.logs.slice(0, 50);
+                  await saveUsersDb(users, user.id);
+                  continue;
+                }
+                const signal = governed.signal;
                 signal.userId = user.id;
                 signal.targetAccounts = Array.isArray(item.targetAccounts) && item.targetAccounts.length > 0 ? item.targetAccounts : ['all'];
                 signal.placedAccounts = {};

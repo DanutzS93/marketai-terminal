@@ -1302,7 +1302,7 @@ export const AutomatedTradeSchedulerSection: React.FC<AutomatedTradeSchedulerSec
                       <span className="p-1 rounded-full bg-emerald-500/20 text-emerald-400">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                       </span>
-                    ) : log.status === 'MARKET_CLOSED' ? (
+                    ) : log.status === 'MARKET_CLOSED' || log.status === 'FILTERED' ? (
                       <span className="p-1 rounded-full bg-amber-500/20 text-amber-400">
                         <AlertCircle className="w-3.5 h-3.5" />
                       </span>

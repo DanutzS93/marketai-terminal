@@ -1690,6 +1690,8 @@ export function translateToEnglish(str?: string): string {
     [/Configurație validată direct pe cotatorul real de/gi, 'Validated setup directly on live feed at'],
     [/Semnal bazat pe reguli personalizate\. Preț piață:/gi, 'Signal based on custom rules. Market price:'],
     [/Semnal Regulă Personalizată/gi, 'Custom Rule Signal'],
+    [/la Nivelul ATR/gi, 'at ATR Level'],
+    [/nivelul ATR/gi, 'ATR level'],
     [/Semnal Real/gi, 'Live Signal'],
     [/Semnal BUY Real/gi, 'Live BUY Signal'],
     [/Semnal SELL Real/gi, 'Live SELL Signal'],
@@ -1726,6 +1728,7 @@ export function translateToRomanian(str?: string): string {
     [/below current price/gi, 'sub prețul curent'],
     [/above current price/gi, 'peste prețul curent'],
     [/waiting for a pullback retest of intraday support/gi, 'așteptând un pullback de retestare a suportului intraday'],
+    [/at ATR Level/gi, 'la Nivelul ATR'],
     [/Live Signal/gi, 'Semnal Real'],
     [/Custom Rule Signal/gi, 'Semnal Regulă Personalizată'],
   ];
