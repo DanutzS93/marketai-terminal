@@ -7333,12 +7333,21 @@ Generate valid JSON output:
         const executionType = calculateExecutionType(signalType, entryPrice, quote.price, parsedData.executionType);
 
         // Rule 1: put the AI entry on a real level when a real level is close to its choice.
+        // The entry, the level and the title all come from this one decision.
         let aiStructureLevel: number | null = null;
+        let aiStructureKind: StructureLevelKind | 'MARKET' | 'NONE' = 'NONE';
+        // A market entry is the live price, not a swing level or an order block.
+        let aiHasRealLevel = false;
         if (liveStructure.available) {
           const picked = pickStructureEntry(liveStructure, quote.price, isBuy, executionType, currentTfATR, decimals);
           if (picked && Math.abs(picked.entry - entryPrice) <= currentTfATR * 1.2) {
             entryPrice = Number(picked.entry.toFixed(decimals));
             aiStructureLevel = picked.level;
+            aiStructureKind = picked.kind as StructureLevelKind;
+            aiHasRealLevel = picked.kind !== 'MARKET';
+            console.log(
+              `[Structure] ${validId} ${timeframe}: AI ${executionType} entry ${entryPrice.toFixed(decimals)} on ${picked.kind} ${picked.level.toFixed(decimals)} (price ${quote.price})`
+            );
           }
         }
 
@@ -7357,13 +7366,13 @@ Generate valid JSON output:
 
         // The title may name a level only when the entry sits on one. A title from the
         // AI that names a level, while the entry comes from the ATR offset, is replaced.
-        const aiTitles = buildSignalTitles(executionType, quote.symbol, aiStructureLevel !== null);
+        const aiTitles = buildSignalTitles(executionType, quote.symbol, aiHasRealLevel);
         const aiTitleRo = parsedData.titleRo || parsedData.title;
         const aiTitleEn = parsedData.titleEn || parsedData.title;
         const finalTitleRo =
-          aiStructureLevel === null && aiTitleRo && titleClaimsLevel(aiTitleRo) ? aiTitles.ro : aiTitleRo || aiTitles.ro;
+          !aiHasRealLevel && aiTitleRo && titleClaimsLevel(aiTitleRo) ? aiTitles.ro : aiTitleRo || aiTitles.ro;
         const finalTitleEn =
-          aiStructureLevel === null && aiTitleEn && titleClaimsLevel(aiTitleEn) ? aiTitles.en : aiTitleEn || aiTitles.en;
+          !aiHasRealLevel && aiTitleEn && titleClaimsLevel(aiTitleEn) ? aiTitles.en : aiTitleEn || aiTitles.en;
 
         const generatedSignal = {
           id: `sig_${Date.now()}_${validId.toLowerCase()}`,
@@ -7409,6 +7418,8 @@ Generate valid JSON output:
           htfTimeframe: liveStructure.htfTimeframe,
           htfSource: liveStructure.htfSource,
           structureSource: liveStructure.source,
+          structureLevel: aiStructureLevel ?? undefined,
+          structureKind: aiStructureLevel !== null ? aiStructureKind : undefined,
         };
 
         const validated = validateAndFixSignalPrices(generatedSignal, quote.price, quote.atr, tp1PartialBe);
