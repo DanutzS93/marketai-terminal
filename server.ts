@@ -7374,6 +7374,21 @@ Generate valid JSON output:
         const finalTitleEn =
           !aiHasRealLevel && aiTitleEn && titleClaimsLevel(aiTitleEn) ? aiTitles.en : aiTitleEn || aiTitles.en;
 
+        // The summary follows the same rule as the title: it names a level only when
+        // the entry sits on one, and it names the actual level kind.
+        const aiSummaries = buildSignalSummaries(
+          executionType,
+          entryPrice,
+          quote.price,
+          aiHasRealLevel ? (aiStructureKind as StructureLevelKind) : null
+        );
+        const aiSummaryRo = parsedData.summaryRo || parsedData.summary;
+        const aiSummaryEn = parsedData.summaryEn || parsedData.summary;
+        const finalSummaryRo =
+          !aiHasRealLevel && aiSummaryRo && titleClaimsLevel(aiSummaryRo) ? aiSummaries.ro : aiSummaryRo || aiSummaries.ro;
+        const finalSummaryEn =
+          !aiHasRealLevel && aiSummaryEn && titleClaimsLevel(aiSummaryEn) ? aiSummaries.en : aiSummaryEn || aiSummaries.en;
+
         const generatedSignal = {
           id: `sig_${Date.now()}_${validId.toLowerCase()}`,
           instrumentId: validId,
@@ -7399,9 +7414,9 @@ Generate valid JSON output:
           title: finalTitleRo,
           titleRo: finalTitleRo,
           titleEn: finalTitleEn,
-          summary: parsedData.summaryRo || parsedData.summaryEn || parsedData.summary || `Analiză pe prețul actual de $${quote.price} (${executionType}).`,
-          summaryRo: parsedData.summaryRo || parsedData.summary || `Analiză pe prețul actual de $${quote.price} (${executionType}).`,
-          summaryEn: parsedData.summaryEn || parsedData.summary || `Analysis on live price $${quote.price} (${executionType}).`,
+          summary: finalSummaryRo,
+          summaryRo: finalSummaryRo,
+          summaryEn: finalSummaryEn,
           rationale: parsedData.rationaleRo || parsedData.rationaleEn || parsedData.rationale || buildFallback3StepRationale(quote, validId, timeframe, executionType, false),
           rationaleRo: parsedData.rationaleRo || parsedData.rationale || buildFallback3StepRationale(quote, validId, timeframe, executionType, false),
           rationaleEn: parsedData.rationaleEn || buildFallback3StepRationale(quote, validId, timeframe, executionType, true),
@@ -7588,6 +7603,79 @@ function buildSignalTitles(
   };
 }
 
+// The summary names the real level when the entry sits on one, and the ATR offset otherwise.
+// Same source as the title, the level and the entry.
+const LEVEL_NAME_RO: Record<StructureLevelKind, string> = {
+  SWING_LOW: 'suport (swing low)',
+  SWING_HIGH: 'rezistență (swing high)',
+  BULLISH_OB: 'order block de cerere',
+  BEARISH_OB: 'order block de ofertă',
+};
+const LEVEL_NAME_EN: Record<StructureLevelKind, string> = {
+  SWING_LOW: 'support (swing low)',
+  SWING_HIGH: 'resistance (swing high)',
+  BULLISH_OB: 'demand order block',
+  BEARISH_OB: 'supply order block',
+};
+
+function buildSignalSummaries(
+  executionType: string,
+  entry: number,
+  price: number,
+  levelKind: StructureLevelKind | null
+): { ro: string; en: string } {
+  const levelRo = levelKind ? LEVEL_NAME_RO[levelKind] : '';
+  const levelEn = levelKind ? LEVEL_NAME_EN[levelKind] : '';
+  if (executionType === 'BUY LIMIT') {
+    return levelKind
+      ? {
+          ro: `Ordin Buy Limit plasat la nivelul real de ${levelRo} de $${entry} (sub prețul actual de $${price}).`,
+          en: `Buy Limit order placed on the real ${levelEn} level at $${entry} (below live price $${price}).`,
+        }
+      : {
+          ro: `Ordin Buy Limit plasat la nivelul ATR de $${entry} (sub prețul actual de $${price}), fără un nivel real apropiat.`,
+          en: `Buy Limit order placed at the ATR level $${entry} (below live price $${price}), with no real level nearby.`,
+        };
+  }
+  if (executionType === 'SELL LIMIT') {
+    return levelKind
+      ? {
+          ro: `Ordin Sell Limit plasat la nivelul real de ${levelRo} de $${entry} (peste prețul actual de $${price}).`,
+          en: `Sell Limit order placed on the real ${levelEn} level at $${entry} (above live price $${price}).`,
+        }
+      : {
+          ro: `Ordin Sell Limit plasat la nivelul ATR de $${entry} (peste prețul actual de $${price}), fără un nivel real apropiat.`,
+          en: `Sell Limit order placed at the ATR level $${entry} (above live price $${price}), with no real level nearby.`,
+        };
+  }
+  if (executionType === 'BUY STOP') {
+    return levelKind
+      ? {
+          ro: `Ordin Buy Stop plasat la spargerea nivelului real de ${levelRo} la $${entry} (preț piață: $${price}).`,
+          en: `Buy Stop order placed on the real ${levelEn} breakout at $${entry} (market price: $${price}).`,
+        }
+      : {
+          ro: `Ordin Buy Stop plasat la nivelul ATR de $${entry} (preț piață: $${price}), fără un nivel real apropiat.`,
+          en: `Buy Stop order placed at the ATR level $${entry} (market price: $${price}), with no real level nearby.`,
+        };
+  }
+  if (executionType === 'SELL STOP') {
+    return levelKind
+      ? {
+          ro: `Ordin Sell Stop plasat la spargerea nivelului real de ${levelRo} la $${entry} (preț piață: $${price}).`,
+          en: `Sell Stop order placed on the real ${levelEn} breakout at $${entry} (market price: $${price}).`,
+        }
+      : {
+          ro: `Ordin Sell Stop plasat la nivelul ATR de $${entry} (preț piață: $${price}), fără un nivel real apropiat.`,
+          en: `Sell Stop order placed at the ATR level $${entry} (market price: $${price}), with no real level nearby.`,
+        };
+  }
+  return {
+    ro: `Ordin de piață executat imediat la cotația actuală de $${price}.`,
+    en: `Market order triggered immediately at live quote $${price}.`,
+  };
+}
+
 // Deterministic Helper based strictly on real quote data
 function buildDeterministicSignal(
   instrumentId: 'NASDAQ' | 'SPX500' | 'DOW_JONES' | 'GOLD' | 'NQ_F' | 'ES_F' | 'YM_F' | 'GC_F' | 'EURUSD' | 'GBPUSD' | 'USDJPY',
@@ -7718,41 +7806,15 @@ function buildDeterministicSignal(
   const signalTitles = buildSignalTitles(executionType, quote.symbol, structureLevel !== null);
   const titleRo = signalTitles.ro;
   const titleEn = signalTitles.en;
-  let summaryRo = `Configurație ${executionType} validată pe cotatorul real. Preț piață: $${quote.price}, Nivel Ordin: $${entry}.`;
-  let summaryEn = `Validated ${executionType} setup on live feed. Market: $${quote.price}, Order Level: $${entry}.`;
-
-  if (executionType === 'BUY LIMIT') {
-    summaryRo = structureLevel !== null
-      ? `Ordin Buy Limit plasat la zona cheie de suport de $${entry} (sub prețul actual de $${quote.price}). Se anticipează atingerea zonei și reversal ascendent.`
-      : `Ordin Buy Limit plasat la nivelul ATR de $${entry} (sub prețul actual de $${quote.price}), fără un nivel real apropiat.`;
-    summaryEn = structureLevel !== null
-      ? `Buy Limit order placed at key support zone $${entry} (below live price $${quote.price}). Anticipating zone tap and upward reversal.`
-      : `Buy Limit order placed at the ATR level $${entry} (below live price $${quote.price}), with no real level nearby.`;
-  } else if (executionType === 'SELL LIMIT') {
-    summaryRo = structureLevel !== null
-      ? `Ordin Sell Limit plasat la zona cheie de rezistență de $${entry} (peste prețul actual de $${quote.price}). Se anticipează atingerea zonei și reversal descendent.`
-      : `Ordin Sell Limit plasat la nivelul ATR de $${entry} (peste prețul actual de $${quote.price}), fără un nivel real apropiat.`;
-    summaryEn = structureLevel !== null
-      ? `Sell Limit order placed at key resistance zone $${entry} (above live price $${quote.price}). Anticipating zone tap and downward reversal.`
-      : `Sell Limit order placed at the ATR level $${entry} (above live price $${quote.price}), with no real level nearby.`;
-  } else if (executionType === 'BUY STOP') {
-    summaryRo = structureLevel !== null
-      ? `Ordin Buy Stop plasat la spargerea rezistenței la $${entry} (preț piață: $${quote.price}). Se confirmă continuarea trendului.`
-      : `Ordin Buy Stop plasat la nivelul ATR de $${entry} (preț piață: $${quote.price}), fără un nivel real apropiat.`;
-    summaryEn = structureLevel !== null
-      ? `Buy Stop order placed on resistance breakout at $${entry} (market price: $${quote.price}). Trend continuation confirmed.`
-      : `Buy Stop order placed at the ATR level $${entry} (market price: $${quote.price}), with no real level nearby.`;
-  } else if (executionType === 'SELL STOP') {
-    summaryRo = structureLevel !== null
-      ? `Ordin Sell Stop plasat la spargerea suportului la $${entry} (preț piață: $${quote.price}). Se confirmă continuarea descendentă.`
-      : `Ordin Sell Stop plasat la nivelul ATR de $${entry} (preț piață: $${quote.price}), fără un nivel real apropiat.`;
-    summaryEn = structureLevel !== null
-      ? `Sell Stop order placed on support breakdown at $${entry} (market price: $${quote.price}). Downward continuation confirmed.`
-      : `Sell Stop order placed at the ATR level $${entry} (market price: $${quote.price}), with no real level nearby.`;
-  } else if (executionType === 'BUY MARKET' || executionType === 'SELL MARKET') {
-    summaryRo = `Ordin de piață executat imediat la cotația actuală de $${quote.price} pe baza impulsului activ de volum.`;
-    summaryEn = `Market order triggered immediately at live quote $${quote.price} on active volume momentum.`;
-  }
+  // Same helper as the AI path, so the summary text sits in one place.
+  const signalSummaries = buildSignalSummaries(
+    executionType,
+    entry,
+    quote.price,
+    structureLevel !== null ? (structureKind as StructureLevelKind) : null
+  );
+  const summaryRo = signalSummaries.ro;
+  const summaryEn = signalSummaries.en;
 
   const rationaleRo = buildFallback3StepRationale(quote, instrumentId, timeframe, executionType, false);
   const rationaleEn = buildFallback3StepRationale(quote, instrumentId, timeframe, executionType, true);
