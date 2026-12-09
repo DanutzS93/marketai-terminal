@@ -5025,6 +5025,9 @@ Respond STRICTLY in valid JSON format without markdown code tags:
 // In-memory and disk cache for Forex Factory calendar feed
 let cachedForexFactoryEvents: any[] | null = null;
 let cachedForexFactoryTimestamp: number = 0;
+// Health data: last successful live feed and last cache write error.
+let lastForexFactoryLiveFetchAt: number = 0;
+let lastForexFactoryWriteError: { message: string; at: string } | null = null;
 const FOREX_FACTORY_CACHE_FILE = path.join(process.cwd(), 'data', 'forexfactory_raw_week.json');
 
 // Status of the disk cache file: shows if the server wrote it, its size and write time.
@@ -5059,11 +5062,17 @@ async function fetchForexFactoryFeed(): Promise<any[]> {
       if (Array.isArray(data) && data.length > 0) {
         cachedForexFactoryEvents = data;
         cachedForexFactoryTimestamp = now;
+        lastForexFactoryLiveFetchAt = Date.now();
         try {
           const dir = path.dirname(FOREX_FACTORY_CACHE_FILE);
           if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
           fs.writeFileSync(FOREX_FACTORY_CACHE_FILE, JSON.stringify(data, null, 2));
-        } catch (saveErr) {
+          lastForexFactoryWriteError = null;
+        } catch (saveErr: any) {
+          lastForexFactoryWriteError = {
+            message: String(saveErr?.message || saveErr),
+            at: new Date().toISOString(),
+          };
           console.warn('[ForexFactory] Could not save live cache to disk:', saveErr);
         }
         return data;
@@ -6278,6 +6287,19 @@ app.get('/api/economic-calendar', async (req, res) => {
     cacheFile: getForexFactoryCacheStatus(),
     usdHighImpactEvents,
     events: formattedEvents,
+  });
+});
+
+// Small health check: calendar cache state, age of the last live feed and last cache write error.
+app.get('/api/health', (req, res) => {
+  const lastLiveFetch = lastForexFactoryLiveFetchAt > 0 ? lastForexFactoryLiveFetchAt : null;
+  return res.json({
+    timestamp: new Date().toISOString(),
+    uptimeSeconds: Math.round(process.uptime()),
+    calendarCache: getForexFactoryCacheStatus(),
+    lastLiveFeedAt: lastLiveFetch ? new Date(lastLiveFetch).toISOString() : null,
+    lastLiveFeedAgeSeconds: lastLiveFetch ? Math.round((Date.now() - lastLiveFetch) / 1000) : null,
+    lastWriteError: lastForexFactoryWriteError,
   });
 });
 
