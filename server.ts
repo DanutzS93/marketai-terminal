@@ -7779,13 +7779,13 @@ function buildDeterministicSignal(
   // Rule 1: a pending order is placed on a real swing level or order block.
   // When no real level sits close enough, the entry stays on the ATR offset.
   let structureLevel: number | null = null;
-  let structureKind = 'NONE';
+  let structureKind: StructureLevelKind | 'MARKET' | 'NONE' = 'NONE';
   if (structure?.available) {
     const picked = pickStructureEntry(structure, quote.price, isBuy, executionType, tfATR, decimals);
     if (picked) {
       entry = Number(picked.entry.toFixed(decimals));
       structureLevel = picked.level;
-      structureKind = picked.kind;
+      structureKind = picked.kind as StructureLevelKind;
       console.log(
         `[Structure] ${instrumentId} ${timeframe}: ${executionType} entry ${entry.toFixed(decimals)} on ${picked.kind} ${picked.level.toFixed(decimals)} (price ${quote.price})`
       );
@@ -7796,6 +7796,15 @@ function buildDeterministicSignal(
     }
   }
 
+  // A market entry is the live price, not a swing level or an order block.
+  // Same rule as the AI path: the level field holds the price and the kind is MARKET,
+  // so the title and the summary never claim a level for a market order.
+  if (executionType.includes('MARKET')) {
+    structureLevel = quote.price;
+    structureKind = 'MARKET';
+  }
+  const hasRealLevel = structureLevel !== null && structureKind !== 'MARKET';
+
   const slDist = calculateDynamicInstrumentTimeframeSL(instrumentId, quote.symbol, timeframe, quote.price);
   const sl = Number((isBuy ? entry - slDist : entry + slDist).toFixed(decimals));
   const tp1 = Number((isBuy ? entry + slDist * 1.2 : entry - slDist * 1.2).toFixed(decimals));
@@ -7803,7 +7812,7 @@ function buildDeterministicSignal(
 
   // The title and the summary name the real level when the entry sits on one,
   // and the ATR offset otherwise.
-  const signalTitles = buildSignalTitles(executionType, quote.symbol, structureLevel !== null);
+  const signalTitles = buildSignalTitles(executionType, quote.symbol, hasRealLevel);
   const titleRo = signalTitles.ro;
   const titleEn = signalTitles.en;
   // Same helper as the AI path, so the summary text sits in one place.
@@ -7811,7 +7820,7 @@ function buildDeterministicSignal(
     executionType,
     entry,
     quote.price,
-    structureLevel !== null ? (structureKind as StructureLevelKind) : null
+    hasRealLevel ? (structureKind as StructureLevelKind) : null
   );
   const summaryRo = signalSummaries.ro;
   const summaryEn = signalSummaries.en;
