@@ -107,6 +107,10 @@ export interface TradingSignal {
   firstHitMilestone?: 'TP1' | 'TP2' | 'TP3' | 'SL' | 'ENTRY' | 'PENDING' | 'CANCELLED' | 'MANUAL_CLOSE';
   // True while the 80% TP1 mode has closed part of the position and the rest still runs to TP2.
   tp1RunnerActive?: boolean;
+  // True when the 20% runner was stopped at Break-Even after the 80% TP1 split.
+  tp1RunnerClosedAtBe?: boolean;
+  // Single derived result of the 80% TP1 split. Read it through getTp1RunnerResult().
+  tp1RunnerResult?: 'open' | 'be' | 'tp2' | 'sl' | 'tp1';
   isBeHitAfterTp1?: boolean;
   isBeHitAfterTp2?: boolean;
   isEntryTriggered?: boolean;

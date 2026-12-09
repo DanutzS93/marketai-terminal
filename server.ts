@@ -28,7 +28,7 @@ import {
   migrateAllDataToSupabase,
   checkSupabaseTablesExist,
 } from './src/utils/supabaseDb';
-import { filter30DaySignals, calculateDynamicInstrumentTimeframeSL, resolveAtrStopDistance, calculateSignalExcursion, isFinalSignalOutcome } from './src/utils/signalUtils';
+import { filter30DaySignals, calculateDynamicInstrumentTimeframeSL, resolveAtrStopDistance, calculateSignalExcursion, getTp1RunnerResult, isFinalSignalOutcome } from './src/utils/signalUtils';
 import { isSignalExpiredByMarketClose, isMarketClosedUniversal } from './src/utils/marketSchedule';
 import { TradeSchedulerConfig, ScheduledTradeRow, ScheduledExecutionLog, InstrumentId, TimeFrame, DailyMacroBriefing } from './src/types';
 import { getDailyMacroBriefingWithCache } from './src/utils/dailyMacroBriefingService';
@@ -9062,14 +9062,19 @@ app.post('/api/mt5/update', async (req, res) => {
           // rewritten as a TP1_HIT or SL_HIT, nor set firstHitMilestone (it stays permanent).
           if (isTradeCancel) {
             target.tp1RunnerActive = false;
+            target.tp1RunnerResult = undefined;
+            target.tp1RunnerClosedAtBe = undefined;
             effOutcome = 'CANCELLED';
           } else if (isTradeManualClose) {
             target.tp1RunnerActive = false;
+            target.tp1RunnerResult = undefined;
+            target.tp1RunnerClosedAtBe = undefined;
             effOutcome = target.pnl !== undefined && target.pnl > 0 ? 'MANUAL_PROFIT' : (target.pnl !== undefined && target.pnl < 0 ? 'MANUAL_LOSS' : 'MANUAL_BE');
           } else if (isTp1PartialMilestone) {
             // 80% closed at TP1, 20% still open: the signal stays RUNNING until the runner closes.
             if (target.tp1RunnerActive !== true) {
               target.tp1RunnerActive = true;
+              target.tp1RunnerResult = 'open';
               didChange = true;
             }
             if (!target.firstHitMilestone || target.firstHitMilestone === 'PENDING') {
@@ -9081,17 +9086,31 @@ app.post('/api/mt5/update', async (req, res) => {
               didChange = true;
             }
             effOutcome = 'RUNNING';
-          } else if (target.tp1RunnerActive === true) {
+          } else if (getTp1RunnerResult(target as any) === 'open') {
             // The runner closed: this is the final result of the trade.
             target.tp1RunnerActive = false;
             const isBuyDir = String(target.type || '').toUpperCase().includes('BUY');
             const tp2Ref = Number(target.targetPrice2) || 0;
             const exitNum = Number(exitPrice) || 0;
             const reachedTp2 = tp2Ref > 0 && exitNum > 0 && (isBuyDir ? exitNum >= tp2Ref : exitNum <= tp2Ref);
+            const entryRef = Number(target.entryPrice) || 0;
+            const riskDistRef = Math.abs(entryRef - (Number(target.stopLoss) || 0));
+            // The runner was stopped at Break-Even: the exit sits on the entry price.
+            const tolerance = Math.max(riskDistRef * 0.1, Math.abs(entryRef) * 0.0002);
+            const closedAtBreakEven = !reachedTp2 && entryRef > 0 && exitNum > 0 &&
+              Math.abs(exitNum - entryRef) <= tolerance;
+            // The runner was stopped out at the original stop loss (not at Break-Even).
+            const slRef = Number(target.stopLoss) || 0;
+            const stoppedOut = !reachedTp2 && !closedAtBreakEven && slRef > 0 && exitNum > 0 &&
+              (isBuyDir ? exitNum <= slRef + tolerance : exitNum >= slRef - tolerance);
+            target.tp1RunnerClosedAtBe = closedAtBreakEven;
+            target.tp1RunnerResult = reachedTp2
+              ? 'tp2'
+              : (closedAtBreakEven ? 'be' : (stoppedOut || (target.pnl !== undefined && target.pnl < 0) ? 'sl' : 'tp1'));
             if (reachedTp2) {
               effOutcome = 'TP2_HIT';
               target.firstHitMilestone = 'TP2';
-            } else if (target.pnl !== undefined && target.pnl < 0) {
+            } else if (target.pnl !== undefined && target.pnl < 0 && !closedAtBreakEven) {
               effOutcome = 'SL_HIT';
             } else {
               effOutcome = 'TP1_HIT';
@@ -9150,7 +9169,11 @@ app.post('/api/mt5/update', async (req, res) => {
               (j: any) => j.linkedSignalId === target.id || j.id === `sig_journal_${target.id}`
             );
             // 80% TP1 mode: the journal entry stays open while the runner is still on the market.
-            const isRunnerOpen = target.tp1RunnerActive === true && target.status !== 'CLOSED' && target.status !== 'CANCELLED';
+            const runnerResult = getTp1RunnerResult(target as any);
+            const isRunnerOpen = runnerResult === 'open';
+            const isRunnerBeClosed = runnerResult === 'be';
+            const isRunnerTp2 = runnerResult === 'tp2';
+            const isRunnerSl = runnerResult === 'sl';
             const finalJStatus: 'WIN' | 'LOSS' | 'BREAKEVEN' | 'RUNNING' = isTradeCancel ? 'BREAKEVEN' : (isRunnerOpen ? 'RUNNING' : (target.pnl !== undefined && target.pnl > 0 ? 'WIN' : (target.pnl !== undefined && target.pnl < 0 ? 'LOSS' : 'BREAKEVEN')));
             let finalJLabel = '';
             let finalJNotes = '';
@@ -9169,6 +9192,21 @@ app.post('/api/mt5/update', async (req, res) => {
                 finalJLabel = `Închis manual la BE ($0.00) ✋`;
                 finalJNotes = `Închis manual direct din MT5 (${target.accountNumber || matchedUser.mt5AccountNumber || ''}) la Break-Even ($0.00)`;
               }
+            } else if (isRunnerTp2) {
+              finalJLabel = target.pnl !== undefined && target.pnl !== 0
+                ? `TP1 80% + Runner la TP2 (+$${target.pnl.toFixed(2)}) 🚀`
+                : 'TP1 80% + Runner la TP2 🚀';
+              finalJNotes = `80% închis la TP1, restul de 20% închis la TP2 (${target.accountNumber || matchedUser.mt5AccountNumber || ''})`;
+            } else if (isRunnerBeClosed) {
+              finalJLabel = target.pnl !== undefined && target.pnl !== 0
+                ? `TP1 80% + Runner la Break-Even (+$${target.pnl.toFixed(2)}) 🛡️`
+                : 'TP1 80% + Runner la Break-Even 🛡️';
+              finalJNotes = `80% închis la TP1, restul de 20% închis la Break-Even (${target.accountNumber || matchedUser.mt5AccountNumber || ''})`;
+            } else if (isRunnerSl) {
+              finalJLabel = target.pnl !== undefined && target.pnl !== 0
+                ? `TP1 80% + Runner pe Stop (+$${target.pnl.toFixed(2)}) 🔻`
+                : 'TP1 80% + Runner pe Stop 🔻';
+              finalJNotes = `80% închis la TP1, restul de 20% închis pe Stop Loss (${target.accountNumber || matchedUser.mt5AccountNumber || ''})`;
             } else if (isRunnerOpen) {
               finalJLabel = target.pnl !== undefined && target.pnl !== 0
                 ? `TP1 80% Închis – Runner Deschis spre TP2 (+$${target.pnl.toFixed(2)}) 🎯`
@@ -9196,6 +9234,19 @@ app.post('/api/mt5/update', async (req, res) => {
             else if (finalJStatus === 'BREAKEVEN') calculatedRr = 0;
             // 80% of the position closed at TP1: only 0.8 of the TP1 distance is banked so far.
             else if (finalJStatus === 'RUNNING') calculatedRr = Math.round(calculatedRr * 0.8 * 10) / 10;
+            // Runner stopped at Break-Even: 80% of the 1.2R TP1 distance, the 20% adds nothing.
+            if (isRunnerBeClosed) calculatedRr = 0.96;
+            // Runner stopped out: 80% of the TP1 distance minus the 1R lost on the remaining 20%.
+            if (isRunnerSl) {
+              const tp1Rr = Math.abs((Number(target.targetPrice1) || 0) - (Number(target.entryPrice) || 0)) / riskDist;
+              calculatedRr = Math.round((tp1Rr * 0.8 - 0.2) * 100) / 100;
+            }
+            // Runner closed at TP2: 80% of the TP1 distance plus 20% of the TP2 distance.
+            if (isRunnerTp2) {
+              const tp1Rr = Math.abs((Number(target.targetPrice1) || 0) - (Number(target.entryPrice) || 0)) / riskDist;
+              const tp2Rr = Math.abs((Number(target.targetPrice2) || 0) - (Number(target.entryPrice) || 0)) / riskDist;
+              calculatedRr = Math.round((tp1Rr * 0.8 + tp2Rr * 0.2) * 100) / 100;
+            }
 
             // A journal entry already written by the dashboard manual close keeps its realized PnL,
             // status, RR and exit price. The EA close report can carry 0.00 when the deal lookup

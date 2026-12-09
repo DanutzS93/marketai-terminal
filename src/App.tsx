@@ -20,7 +20,7 @@ import { UsdHighImpactWarningModal, EconomicNewsEvent } from './components/UsdHi
 import { DailyMacroBriefingModal } from './components/DailyMacroBriefingModal';
 import { SessionProfitabilityBentoModule } from './components/SessionProfitabilityBentoModule';
 import { MarketQuote, TradingSignal, InstrumentId, TimeFrame, UserApiKeys, UserProfile, TradeJournalEntry, DailyMacroBriefing } from './types';
-import { evaluateSignalOutcome, filter30DaySignals, isFinalSignalOutcome, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
+import { evaluateSignalOutcome, filter30DaySignals, getTp1RunnerResult, isFinalSignalOutcome, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
 import { getMarketScheduleStatus, isSignalExpiredByMarketClose } from './utils/marketSchedule';
 import { INITIAL_SAMPLE_TRADES, isDemoOrSampleTrade, getLocalDateKey, formatTimeFromDate } from './utils/tradeJournalUtils';
 import { ShieldCheck, Info, Sparkles, BarChart2, Sliders, Newspaper, LayoutGrid, AlertTriangle } from 'lucide-react';
@@ -1888,9 +1888,14 @@ export default function App() {
               calculatedPnl = isBrokerTrade ? sig.liveProfit : Math.round(dollarRisk * Math.max(1.0, tp1Rr) * 100) / 100;
             }
             // 80% TP1 mode: the signal keeps running until the runner closes.
-            milestoneStatus = sig.tp1RunnerActive ? 'RUNNING' : 'WIN';
-            milestoneLabel = sig.tp1RunnerActive
+            const runnerState = getTp1RunnerResult(sig);
+            milestoneStatus = runnerState === 'open' ? 'RUNNING' : 'WIN';
+            milestoneLabel = runnerState === 'open'
               ? (calculatedPnl !== undefined ? `TP1 80% Închis (+$${calculatedPnl.toFixed(2)}) – Runner spre TP2 🎯` : 'TP1 80% Închis – Runner spre TP2 🎯')
+              : runnerState === 'be'
+              ? (calculatedPnl !== undefined ? `TP1 80% + Runner la Break-Even (+$${calculatedPnl.toFixed(2)}) 🛡️` : 'TP1 80% + Runner la Break-Even 🛡️')
+              : runnerState === 'sl'
+              ? (calculatedPnl !== undefined ? `TP1 80% + Runner pe Stop (+$${calculatedPnl.toFixed(2)}) 🔻` : 'TP1 80% + Runner pe Stop 🔻')
               : (calculatedPnl !== undefined ? `TP1 Securizat (+$${calculatedPnl.toFixed(2)}) 🎯` : 'TP1 Securizat 🎯');
           } else if (evalResult.outcomeStatus === 'SL_HIT') {
             milestoneExit = sig.stopLoss;
@@ -1929,7 +1934,7 @@ export default function App() {
               generatedAt: sig.createdAt,
               entryDate: dKey,
               entryTime: timeStr,
-              closedAt: (!sig.tp1RunnerActive && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? (sig.closedAt || new Date().toISOString()) : undefined,
+              closedAt: (getTp1RunnerResult(sig) !== 'open' && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? (sig.closedAt || new Date().toISOString()) : undefined,
               createdAt: sig.createdAt,
             };
             milestoneJournalEntries.push(autoJEntry);
@@ -1952,8 +1957,8 @@ export default function App() {
             cancelReasonEn: evalResult.cancelReasonEn || sig.cancelReasonEn,
             exitPrice: milestoneExit,
             pnl: calculatedPnl,
-            realizedProfit: (!sig.tp1RunnerActive && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? calculatedPnl : sig.realizedProfit,
-            closedAt: (!sig.tp1RunnerActive && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? (sig.closedAt || new Date().toISOString()) : sig.closedAt,
+            realizedProfit: (getTp1RunnerResult(sig) !== 'open' && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? calculatedPnl : sig.realizedProfit,
+            closedAt: (getTp1RunnerResult(sig) !== 'open' && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? (sig.closedAt || new Date().toISOString()) : sig.closedAt,
           };
         }
 

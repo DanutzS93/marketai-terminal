@@ -1,4 +1,5 @@
 import { TradingSignal, TradeJournalEntry, InstrumentId, MarketQuote } from '../types';
+import { getTp1RunnerResult } from './signalUtils';
 
 export function getLocalDateKey(dateInput?: Date | string | number): string {
   const d = dateInput ? new Date(dateInput) : new Date();
@@ -46,6 +47,15 @@ export function calculateSignalAchievedRR(
       const tp2Dist = Math.abs(signal.targetPrice2 - signal.entryPrice);
       const rawRr = tp2Dist / riskDist;
       const rr = Math.round(Math.max(rawRr, 2.0) * 10) / 10;
+      if (getTp1RunnerResult(signal) === 'tp2') {
+        // 80% closed at TP1 plus 20% closed at TP2: weighted result of both exits.
+        const tp1Rr = Math.abs(signal.targetPrice1 - signal.entryPrice) / riskDist;
+        return {
+          rr: Math.round((tp1Rr * 0.8 + rr * 0.2) * 100) / 100,
+          status: 'WIN',
+          label: isRo ? 'TP1 80% + Runner la TP2 🚀' : 'TP1 80% + Runner at TP2 🚀',
+        };
+      }
       return { rr, status: 'WIN', label: 'TP2 Hit 🚀' };
     }
     case 'TP1_HIT': {
@@ -54,6 +64,25 @@ export function calculateSignalAchievedRR(
       // TP1 is a full close at 1.2R, so the achieved result is the full TP1 distance
       const rrValue = rawRr;
       const rr = Math.round(Math.max(rrValue, 1.0) * 10) / 10;
+      // 80% TP1 split: only 0.8 of the TP1 distance is banked, the runner adds little or nothing.
+      const runner = getTp1RunnerResult(signal);
+      if (runner === 'sl') {
+        // Runner stopped out: 80% of the TP1 distance minus the 1R lost on the 20%.
+        return {
+          rr: Math.round((Math.max(rawRr, 1.0) * 0.8 - 0.2) * 100) / 100,
+          status: 'WIN',
+          label: isRo ? 'TP1 80% + Runner pe Stop (0.76R) 🔻' : 'TP1 80% + Runner at Stop (0.76R) 🔻',
+        };
+      }
+      if (runner === 'be' || runner === 'open') {
+        return {
+          rr: Math.round(Math.max(rawRr, 1.0) * 0.8 * 100) / 100,
+          status: 'WIN',
+          label: runner === 'be'
+            ? (isRo ? 'TP1 80% + Runner la Break-Even (0.96R) 🛡️' : 'TP1 80% + Runner at Break-Even (0.96R) 🛡️')
+            : (isRo ? 'TP1 80% Închis (Runner Deschis) 🎯' : 'TP1 80% Closed (Runner Open) 🎯'),
+        };
+      }
       return {
         rr,
         status: 'WIN',

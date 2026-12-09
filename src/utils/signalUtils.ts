@@ -1000,7 +1000,7 @@ function evaluateSignalOutcomeCore(
   // and can never be re-evaluated (or re-labelled) against the live price.
   const isExplicitManual = sig.isManualClose === true || sig.closedManually === true || currentStatus.startsWith('MANUAL_');
   // 80% TP1 mode: the signal keeps a live runner, so it is not finished until that runner closes.
-  const hasOpenRunner = sig.tp1RunnerActive === true && sig.status !== 'CLOSED' && sig.closedAt === undefined;
+  const hasOpenRunner = getTp1RunnerResult(sig) === 'open';
   const isTp1Final = !hasOpenRunner && (currentStatus === 'TP1_HIT' || (sig.firstHitMilestone === 'TP1' && (currentStatus === 'RUNNING' || currentStatus === 'ACTIVE')));
   const isMilestoneFinal = !hasOpenRunner && ['TP1', 'TP2', 'TP3', 'SL', 'CANCELLED'].includes(sig.firstHitMilestone || '');
   const isTerminal = !hasOpenRunner && (
@@ -1135,7 +1135,7 @@ function evaluateSignalOutcomeCore(
   }
 
   // 80% TP1 mode: TP1 closes only 80%, so the signal keeps RUNNING until the runner closes.
-  if (sig.tp1RunnerActive) {
+  if (getTp1RunnerResult(sig) === 'open') {
     return {
       outcomeStatus: 'RUNNING',
       firstHitMilestone: sig.firstHitMilestone || 'ENTRY',
@@ -1178,6 +1178,37 @@ const FINAL_OUTCOME_STATUSES = new Set([
   'MANUAL_CLOSED',
 ]);
 
+/**
+ * Single source of truth for the 80% TP1 runner state:
+ * - 'open': 80% closed at TP1, the 20% runner is still on the market
+ * - 'be': runner closed at Break-Even
+ * - 'tp2': runner closed at TP2
+ * - 'sl' / 'tp1': runner closed on a stop or in profit before TP2
+ * - 'none': the signal does not use the 80% TP1 mode
+ */
+export type Tp1RunnerResult = 'open' | 'be' | 'tp2' | 'sl' | 'tp1' | 'none';
+
+export function getTp1RunnerResult(sig?: Partial<TradingSignal> | null): Tp1RunnerResult {
+  if (!sig) return 'none';
+  const isClosedOrCancelled =
+    sig.status === 'CLOSED' ||
+    sig.status === 'CANCELLED' ||
+    sig.outcomeStatus === 'CANCELLED' ||
+    sig.closedAt !== undefined;
+
+  // A closed or cancelled signal never has a live runner: a stored 'open' is stale, so ignore it.
+  if (isClosedOrCancelled) {
+    if (sig.tp1RunnerResult && sig.tp1RunnerResult !== 'open') return sig.tp1RunnerResult;
+    return sig.tp1RunnerClosedAtBe === true ? 'be' : 'none';
+  }
+
+  if (sig.tp1RunnerResult) return sig.tp1RunnerResult;
+  // Legacy records: derive from the raw flags written before tp1RunnerResult existed.
+  if (sig.tp1RunnerActive === true) return 'open';
+  if (sig.tp1RunnerClosedAtBe === true) return 'be';
+  return 'none';
+}
+
 /** A signal whose outcome is already known: it must not be re-evaluated or excursion-logged anymore. */
 export function isFinalSignalOutcome(status?: string): boolean {
   if (!status) return false;
@@ -1219,7 +1250,7 @@ export function getEffectiveOutcomeStatus(sigOrStatus?: string | Partial<Trading
   const currentOutcome = (sig.outcomeStatus as string) || '';
 
   // 0. 80% TP1 mode: the trade has a live runner, so it is still RUNNING.
-  if (sig.tp1RunnerActive === true && sig.status !== 'CLOSED' && sig.closedAt === undefined) {
+  if (getTp1RunnerResult(sig) === 'open') {
     return 'RUNNING';
   }
 
@@ -1280,6 +1311,8 @@ export function getEffectiveOutcomeStatus(sigOrStatus?: string | Partial<Trading
 export interface SignalStatistics {
   totalSignals: number;
   tp1Count: number;
+  /** 80% TP1 split where the runner is still open or closed at Break-Even. */
+  tp1RunnerBeCount: number;
   tp2Count: number;
   tp3Count: number;
   manualProfitCount: number;
@@ -1367,6 +1400,7 @@ export function isSignalPending(sig: Partial<TradingSignal>): boolean {
 export function calculateSignalStats(signals: TradingSignal[]): SignalStatistics {
   const list = signals || [];
   let tp1Count = 0;
+  let tp1RunnerBeCount = 0;
   let tp2Count = 0;
   let tp3Count = 0;
   let manualProfitCount = 0;
@@ -1389,7 +1423,10 @@ export function calculateSignalStats(signals: TradingSignal[]): SignalStatistics
       } else if (eff === 'TP2_HIT' || s.firstHitMilestone === 'TP2') {
         tp2Count++;
       } else if (eff === 'TP1_HIT' || s.firstHitMilestone === 'TP1' || s.isBeHitAfterTp1 || s.isBeHitAfterTp2) {
-        tp1Count++;
+        const runner = getTp1RunnerResult(s);
+        // Not a full 1.2R close: 80% banked, runner open or stopped at Break-Even.
+        if (runner === 'be' || runner === 'open') tp1RunnerBeCount++;
+        else tp1Count++;
       } else {
         manualProfitCount++;
       }
@@ -1408,7 +1445,7 @@ export function calculateSignalStats(signals: TradingSignal[]): SignalStatistics
     }
   }
 
-  const totalWins = tp1Count + tp2Count + tp3Count + manualProfitCount;
+  const totalWins = tp1Count + tp1RunnerBeCount + tp2Count + tp3Count + manualProfitCount;
   const totalLosses = slHitCount + manualLossCount;
   const totalClosed = totalWins + totalLosses;
   const winRatePercent = totalClosed > 0 ? Math.round((totalWins / totalClosed) * 100) : 0;
@@ -1416,6 +1453,7 @@ export function calculateSignalStats(signals: TradingSignal[]): SignalStatistics
   return {
     totalSignals: list.length,
     tp1Count,
+    tp1RunnerBeCount,
     tp2Count,
     tp3Count,
     manualProfitCount,
@@ -1445,12 +1483,34 @@ export function getOutcomeBadgeDetails(
   } else {
     outcomeStatus = undefined;
   }
-  // 80% TP1 mode: 80% is closed at TP1 and 20% still runs to TP2. The trade is NOT finished.
-  if (outcomeStatusOrSig && typeof outcomeStatusOrSig === 'object' && (outcomeStatusOrSig as TradingSignal).tp1RunnerActive) {
+  // 80% TP1 split: one single source of truth for the runner result.
+  const runnerResult = getTp1RunnerResult(outcomeStatusOrSig as Partial<TradingSignal>);
+  if (runnerResult === 'open') {
     return {
       label: lang === 'ro' ? 'TP1 80% Închis (Runner Deschis spre TP2) 🎯' : 'TP1 80% Closed (Runner Open to TP2) 🎯',
       badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40 font-bold',
       icon: '🎯',
+    };
+  }
+  if (runnerResult === 'be') {
+    return {
+      label: lang === 'ro' ? 'TP1 80% + Runner la Break-Even (0.96R) 🛡️' : 'TP1 80% + Runner at Break-Even (0.96R) 🛡️',
+      badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold',
+      icon: '🛡️',
+    };
+  }
+  if (runnerResult === 'tp2') {
+    return {
+      label: lang === 'ro' ? 'TP1 80% + Runner la TP2 🚀' : 'TP1 80% + Runner at TP2 🚀',
+      badgeClass: 'bg-emerald-600 text-white border-emerald-700 font-bold shadow-xs',
+      icon: '🚀',
+    };
+  }
+  if (runnerResult === 'sl') {
+    return {
+      label: lang === 'ro' ? 'TP1 80% + Runner pe Stop (0.76R) 🔻' : 'TP1 80% + Runner at Stop (0.76R) 🔻',
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40 font-bold',
+      icon: '🔻',
     };
   }
 
@@ -2086,16 +2146,36 @@ export function calculateTradePnLMetrics(
     pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : -dollarRisk;
     statusLabel = isRo ? 'SL Atins' : 'SL Hit';
   } else if (status === 'TP1_HIT') {
-    // TP1 is a full close at 1.2R, so the achieved result is the full TP1 distance (no 70/30 scale-out)
     const tp1Dist = Math.abs(signal.targetPrice1 - signal.entryPrice);
     const rawTp1Rr = Math.max(0.5, Math.round((tp1Dist / riskDist) * 10) / 10);
-    rr = rawTp1Rr;
+    const runner = getTp1RunnerResult(signal);
+    if (runner === 'be') {
+      // 80% banked at TP1, the 20% runner closed at Break-Even: 0.8 x TP1 distance only.
+      rr = Math.round(rawTp1Rr * 0.8 * 100) / 100;
+      statusLabel = isRo ? 'TP1 80% + Runner BE' : 'TP1 80% + Runner BE';
+    } else if (runner === 'open') {
+      // Runner still on the market: only the 80% part is banked so far.
+      rr = Math.round(rawTp1Rr * 0.8 * 100) / 100;
+      statusLabel = isRo ? 'TP1 80% (Runner Deschis)' : 'TP1 80% (Runner Open)';
+    } else if (runner === 'sl') {
+      // Runner stopped out: 80% of the TP1 distance minus the 1R lost on the 20%.
+      rr = Math.round((rawTp1Rr * 0.8 - 0.2) * 100) / 100;
+      statusLabel = isRo ? 'TP1 80% + Runner pe Stop' : 'TP1 80% + Runner at Stop';
+    } else {
+      // TP1 is a full close at 1.2R: the whole TP1 distance is banked.
+      rr = rawTp1Rr;
+      statusLabel = isRo ? 'TP1 Atins' : 'TP1 Hit';
+    }
     pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
-    statusLabel = isRo ? 'TP1 Atins' : 'TP1 Hit';
   } else if (status === 'TP2_HIT') {
     const tp2Dist = Math.abs(signal.targetPrice2 - signal.entryPrice);
     const rawTp2Rr = Math.max(1.0, Math.round((tp2Dist / riskDist) * 10) / 10);
-    rr = rawTp2Rr;
+    const tp1DistForRunner = Math.abs(signal.targetPrice1 - signal.entryPrice);
+    const tp1RrForRunner = tp1DistForRunner / riskDist;
+    // 80% closed at TP1 plus 20% closed at TP2: weighted result of both exits.
+    rr = getTp1RunnerResult(signal) === 'tp2'
+      ? Math.round((tp1RrForRunner * 0.8 + rawTp2Rr * 0.2) * 100) / 100
+      : rawTp2Rr;
     pnl = hasBrokerRealizedPnl ? (signal.realizedProfit ?? (signal.pnl as number)) : (isClosed ? Math.round(dollarRisk * rr * 100) / 100 : (signal.liveProfit !== undefined ? signal.liveProfit : Math.round(dollarRisk * rr * 100) / 100));
     statusLabel = isRo ? 'TP2 Atins' : 'TP2 Hit';
   } else if (status === 'TP3_HIT') {
