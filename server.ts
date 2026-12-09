@@ -55,12 +55,15 @@ function userHasBrokerPosition(user: any, sig: any): boolean {
   if (!sig) return false;
   const positions = Array.isArray(user?.mt5OpenPositions) ? user.mt5OpenPositions : [];
   const id = String(sig.id ?? '');
-  const isTriggered = sig.isEntryTriggered === true || sig.status === 'RUNNING' || sig.outcomeStatus === 'RUNNING';
-  return positions.some((p: any) => p && (
-    (p.signalId && String(p.signalId) === id) ||
-    (p.signal_id && String(p.signal_id) === id) ||
-    (isTriggered && p.symbol && symbolsMatch(sig.instrumentId, sig.symbol, String(p.symbol)))
-  ));
+  return positions.some((p: any) => {
+    if (!p) return false;
+    const posSignalId = String(p.signalId || p.signal_id || '');
+    // A position that carries a signal id belongs only to that signal.
+    if (posSignalId) return posSignalId === id;
+    // A position without a signal id can only be matched by its symbol. It still proves that the
+    // entry is live, so the signal must never be treated as a pending order.
+    return Boolean(p.symbol) && symbolsMatch(sig.instrumentId, sig.symbol, String(p.symbol));
+  });
 }
 
 /**
