@@ -8828,7 +8828,7 @@ function buildMt5OutcomeLabel(outcome: string | undefined, pnl: number | undefin
   if (pnl !== undefined && pnl > 0) {
     if (outcome === 'TP3_HIT') return `TP3 Max Hit (+$${pnl.toFixed(2)}) 💎`;
     if (outcome === 'TP2_HIT') return `TP2 Hit (+$${pnl.toFixed(2)}) 🚀`;
-    if (outcome === 'TP1_HIT') return `TP1 Securizat (+$${pnl.toFixed(2)}) 🎯`;
+    if (outcome === 'TP1_HIT') return `TP1 Închis Integral (1.2R) (+$${pnl.toFixed(2)}) 🎯`;
     return `MT5 Profit (+$${pnl.toFixed(2)})`;
   }
   if (pnl !== undefined && pnl < 0) {
@@ -9149,7 +9149,9 @@ app.post('/api/mt5/update', async (req, res) => {
             const jEntry = matchedUser.tradeJournal.find(
               (j: any) => j.linkedSignalId === target.id || j.id === `sig_journal_${target.id}`
             );
-            const finalJStatus: 'WIN' | 'LOSS' | 'BREAKEVEN' = isTradeCancel ? 'BREAKEVEN' : (target.pnl !== undefined && target.pnl > 0 ? 'WIN' : (target.pnl !== undefined && target.pnl < 0 ? 'LOSS' : 'BREAKEVEN'));
+            // 80% TP1 mode: the journal entry stays open while the runner is still on the market.
+            const isRunnerOpen = target.tp1RunnerActive === true && target.status !== 'CLOSED' && target.status !== 'CANCELLED';
+            const finalJStatus: 'WIN' | 'LOSS' | 'BREAKEVEN' | 'RUNNING' = isTradeCancel ? 'BREAKEVEN' : (isRunnerOpen ? 'RUNNING' : (target.pnl !== undefined && target.pnl > 0 ? 'WIN' : (target.pnl !== undefined && target.pnl < 0 ? 'LOSS' : 'BREAKEVEN')));
             let finalJLabel = '';
             let finalJNotes = '';
 
@@ -9167,6 +9169,11 @@ app.post('/api/mt5/update', async (req, res) => {
                 finalJLabel = `Închis manual la BE ($0.00) ✋`;
                 finalJNotes = `Închis manual direct din MT5 (${target.accountNumber || matchedUser.mt5AccountNumber || ''}) la Break-Even ($0.00)`;
               }
+            } else if (isRunnerOpen) {
+              finalJLabel = target.pnl !== undefined && target.pnl !== 0
+                ? `TP1 80% Închis – Runner Deschis spre TP2 (+$${target.pnl.toFixed(2)}) 🎯`
+                : 'TP1 80% Închis – Runner Deschis spre TP2 🎯';
+              finalJNotes = `Închidere parțială de 80% la TP1; restul de 20% rulează spre TP2 (${target.accountNumber || matchedUser.mt5AccountNumber || ''})`;
             } else {
               finalJLabel = buildMt5OutcomeLabel(target.outcomeStatus, target.pnl);
               finalJNotes = `Actualizat prin conexiunea MT5 (${target.accountNumber || matchedUser.mt5AccountNumber || ''})`;
@@ -9187,6 +9194,8 @@ app.post('/api/mt5/update', async (req, res) => {
             if (finalJStatus === 'WIN') calculatedRr = Math.max(0.1, calculatedRr > 0 ? calculatedRr : 1.5);
             else if (finalJStatus === 'LOSS') calculatedRr = Math.min(-0.1, calculatedRr < 0 ? calculatedRr : -1.0);
             else if (finalJStatus === 'BREAKEVEN') calculatedRr = 0;
+            // 80% of the position closed at TP1: only 0.8 of the TP1 distance is banked so far.
+            else if (finalJStatus === 'RUNNING') calculatedRr = Math.round(calculatedRr * 0.8 * 10) / 10;
 
             // A journal entry already written by the dashboard manual close keeps its realized PnL,
             // status, RR and exit price. The EA close report can carry 0.00 when the deal lookup
@@ -9226,7 +9235,7 @@ app.post('/api/mt5/update', async (req, res) => {
                 jEntry.takeProfit = target.targetPrice3 || target.targetPrice2;
                 didChange = true;
               }
-              if ((target.status === 'CLOSED' || target.status === 'CANCELLED') && !jEntry.closedAt) {
+              if (!isRunnerOpen && (target.status === 'CLOSED' || target.status === 'CANCELLED') && !jEntry.closedAt) {
                 jEntry.closedAt = target.closedAt || new Date().toISOString();
                 didChange = true;
               }

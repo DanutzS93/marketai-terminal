@@ -1113,8 +1113,11 @@ export default function App() {
     setSignals((prev) =>
       prev.map((s) => (s.id === signalId ? { ...s, pnl, realizedProfit: pnl, accountSource: s.accountSource || 'MT5' } : s))
     );
+    // A journal entry closes only when the trade closes. A live runner keeps its PnL updates open.
     setManualTrades((prev) =>
-      prev.map((j) => (j.linkedSignalId === signalId || j.id === `sig_journal_${signalId}` ? { ...j, pnl, status: pnl > 0 ? 'WIN' : (pnl < 0 ? 'LOSS' : 'BREAKEVEN') } : j))
+      prev.map((j) => (j.linkedSignalId === signalId || j.id === `sig_journal_${signalId}`
+        ? { ...j, pnl, status: j.closedAt ? j.status : 'RUNNING' }
+        : j))
     );
     if (user && user.signals) {
       setUser((prev) => {
