@@ -999,15 +999,18 @@ function evaluateSignalOutcomeCore(
   // 1. Any final outcome or reached milestone is terminal: a legacy TP2_HIT/TP3_HIT must stay closed
   // and can never be re-evaluated (or re-labelled) against the live price.
   const isExplicitManual = sig.isManualClose === true || sig.closedManually === true || currentStatus.startsWith('MANUAL_');
-  const isTp1Final = currentStatus === 'TP1_HIT' || (sig.firstHitMilestone === 'TP1' && (currentStatus === 'RUNNING' || currentStatus === 'ACTIVE'));
-  const isMilestoneFinal = ['TP1', 'TP2', 'TP3', 'SL', 'CANCELLED'].includes(sig.firstHitMilestone || '');
-  const isTerminal =
+  // 80% TP1 mode: the signal keeps a live runner, so it is not finished until that runner closes.
+  const hasOpenRunner = sig.tp1RunnerActive === true && sig.status !== 'CLOSED' && sig.closedAt === undefined;
+  const isTp1Final = !hasOpenRunner && (currentStatus === 'TP1_HIT' || (sig.firstHitMilestone === 'TP1' && (currentStatus === 'RUNNING' || currentStatus === 'ACTIVE')));
+  const isMilestoneFinal = !hasOpenRunner && ['TP1', 'TP2', 'TP3', 'SL', 'CANCELLED'].includes(sig.firstHitMilestone || '');
+  const isTerminal = !hasOpenRunner && (
     isFinalSignalOutcome(currentStatus) ||
     isTp1Final ||
     isMilestoneFinal ||
     sig.status === 'CANCELLED' ||
     sig.status === 'CLOSED' ||
-    sig.closedAt !== undefined;
+    sig.closedAt !== undefined
+  );
 
   if (isTerminal) {
     let finalOutcome = currentStatus;
@@ -1131,6 +1134,17 @@ function evaluateSignalOutcomeCore(
     };
   }
 
+  // 80% TP1 mode: TP1 closes only 80%, so the signal keeps RUNNING until the runner closes.
+  if (sig.tp1RunnerActive) {
+    return {
+      outcomeStatus: 'RUNNING',
+      firstHitMilestone: sig.firstHitMilestone || 'ENTRY',
+      isEntryTriggered: true,
+      isBeHitAfterTp1: false,
+      isBeHitAfterTp2: sig.isBeHitAfterTp2,
+    };
+  }
+
   // Priority 2: TP1 is the exit (full close at 1.2R) and the final state -> the trade is CLOSED.
   if (hitTP1) {
     return {
@@ -1203,6 +1217,11 @@ export function getEffectiveOutcomeStatus(sigOrStatus?: string | Partial<Trading
   }
   const sig = sigOrStatus;
   const currentOutcome = (sig.outcomeStatus as string) || '';
+
+  // 0. 80% TP1 mode: the trade has a live runner, so it is still RUNNING.
+  if (sig.tp1RunnerActive === true && sig.status !== 'CLOSED' && sig.closedAt === undefined) {
+    return 'RUNNING';
+  }
 
   // 1. If trade reached a Take Profit milestone (TP1, TP2, TP3), preserve it!
   // Even if MT5 or user later closed remaining runner manually, the primary achievement is the TP milestone!
@@ -1426,6 +1445,15 @@ export function getOutcomeBadgeDetails(
   } else {
     outcomeStatus = undefined;
   }
+  // 80% TP1 mode: 80% is closed at TP1 and 20% still runs to TP2. The trade is NOT finished.
+  if (outcomeStatusOrSig && typeof outcomeStatusOrSig === 'object' && (outcomeStatusOrSig as TradingSignal).tp1RunnerActive) {
+    return {
+      label: lang === 'ro' ? 'TP1 80% Închis (Runner Deschis spre TP2) 🎯' : 'TP1 80% Closed (Runner Open to TP2) 🎯',
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40 font-bold',
+      icon: '🎯',
+    };
+  }
+
   switch (outcomeStatus) {
     case 'TP1_HIT':
       return {

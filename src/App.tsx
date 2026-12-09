@@ -1884,8 +1884,11 @@ export default function App() {
             if (calculatedPnl === undefined) {
               calculatedPnl = isBrokerTrade ? sig.liveProfit : Math.round(dollarRisk * Math.max(1.0, tp1Rr) * 100) / 100;
             }
-            milestoneStatus = 'WIN';
-            milestoneLabel = calculatedPnl !== undefined ? `TP1 Securizat (+$${calculatedPnl.toFixed(2)}) 🎯` : 'TP1 Securizat 🎯';
+            // 80% TP1 mode: the signal keeps running until the runner closes.
+            milestoneStatus = sig.tp1RunnerActive ? 'RUNNING' : 'WIN';
+            milestoneLabel = sig.tp1RunnerActive
+              ? (calculatedPnl !== undefined ? `TP1 80% Închis (+$${calculatedPnl.toFixed(2)}) – Runner spre TP2 🎯` : 'TP1 80% Închis – Runner spre TP2 🎯')
+              : (calculatedPnl !== undefined ? `TP1 Securizat (+$${calculatedPnl.toFixed(2)}) 🎯` : 'TP1 Securizat 🎯');
           } else if (evalResult.outcomeStatus === 'SL_HIT') {
             milestoneExit = sig.stopLoss;
             if (calculatedPnl === undefined) {
@@ -1923,7 +1926,7 @@ export default function App() {
               generatedAt: sig.createdAt,
               entryDate: dKey,
               entryTime: timeStr,
-              closedAt: (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? (sig.closedAt || new Date().toISOString()) : undefined,
+              closedAt: (!sig.tp1RunnerActive && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? (sig.closedAt || new Date().toISOString()) : undefined,
               createdAt: sig.createdAt,
             };
             milestoneJournalEntries.push(autoJEntry);
@@ -1946,8 +1949,8 @@ export default function App() {
             cancelReasonEn: evalResult.cancelReasonEn || sig.cancelReasonEn,
             exitPrice: milestoneExit,
             pnl: calculatedPnl,
-            realizedProfit: (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? calculatedPnl : sig.realizedProfit,
-            closedAt: (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2) ? (sig.closedAt || new Date().toISOString()) : sig.closedAt,
+            realizedProfit: (!sig.tp1RunnerActive && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? calculatedPnl : sig.realizedProfit,
+            closedAt: (!sig.tp1RunnerActive && (evalResult.outcomeStatus === 'TP1_HIT' || evalResult.outcomeStatus === 'TP3_HIT' || evalResult.outcomeStatus === 'SL_HIT' || evalResult.isBeHitAfterTp1 || evalResult.isBeHitAfterTp2)) ? (sig.closedAt || new Date().toISOString()) : sig.closedAt,
           };
         }
 

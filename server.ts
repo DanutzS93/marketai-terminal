@@ -9040,7 +9040,7 @@ app.post('/api/mt5/update', async (req, res) => {
               }
             } else if (roundedPnl !== 0) {
               target.liveProfit = roundedPnl;
-              if (milestone === 'TP1_BREAK_EVEN' || milestone === 'TP2' || milestone === 'TP1_FULL_CLOSE') {
+              if (milestone === 'TP1_BREAK_EVEN' || milestone === 'TP2' || milestone === 'TP1_FULL_CLOSE' || milestone === 'TP1_PARTIAL_BE') {
                 target.realizedProfit = roundedPnl;
               }
               didChange = true;
@@ -9056,12 +9056,51 @@ app.post('/api/mt5/update', async (req, res) => {
           const isMarket = target.executionType && target.executionType.toUpperCase().includes('MARKET');
           const fallbackOutcome = (isMarket || target.isEntryTriggered) ? 'RUNNING' : 'PENDING';
           let effOutcome = outcomeStatus || target.outcomeStatus;
+          // The EA sends this milestone after the 80% TP1 partial close: the remaining 20% still runs.
+          const isTp1PartialMilestone = milestone === 'TP1_PARTIAL_BE';
           // Cancelled / manually closed signals are resolved first: a manual close must never be
           // rewritten as a TP1_HIT or SL_HIT, nor set firstHitMilestone (it stays permanent).
           if (isTradeCancel) {
+            target.tp1RunnerActive = false;
             effOutcome = 'CANCELLED';
           } else if (isTradeManualClose) {
+            target.tp1RunnerActive = false;
             effOutcome = target.pnl !== undefined && target.pnl > 0 ? 'MANUAL_PROFIT' : (target.pnl !== undefined && target.pnl < 0 ? 'MANUAL_LOSS' : 'MANUAL_BE');
+          } else if (isTp1PartialMilestone) {
+            // 80% closed at TP1, 20% still open: the signal stays RUNNING until the runner closes.
+            if (target.tp1RunnerActive !== true) {
+              target.tp1RunnerActive = true;
+              didChange = true;
+            }
+            if (!target.firstHitMilestone || target.firstHitMilestone === 'PENDING') {
+              target.firstHitMilestone = 'ENTRY';
+              didChange = true;
+            }
+            if (typeof target.pnl === 'number' && target.pnl !== 0 && target.realizedProfit !== target.pnl) {
+              target.realizedProfit = target.pnl;
+              didChange = true;
+            }
+            effOutcome = 'RUNNING';
+          } else if (target.tp1RunnerActive === true) {
+            // The runner closed: this is the final result of the trade.
+            target.tp1RunnerActive = false;
+            const isBuyDir = String(target.type || '').toUpperCase().includes('BUY');
+            const tp2Ref = Number(target.targetPrice2) || 0;
+            const exitNum = Number(exitPrice) || 0;
+            const reachedTp2 = tp2Ref > 0 && exitNum > 0 && (isBuyDir ? exitNum >= tp2Ref : exitNum <= tp2Ref);
+            if (reachedTp2) {
+              effOutcome = 'TP2_HIT';
+              target.firstHitMilestone = 'TP2';
+            } else if (target.pnl !== undefined && target.pnl < 0) {
+              effOutcome = 'SL_HIT';
+            } else {
+              effOutcome = 'TP1_HIT';
+            }
+            if (target.status !== 'CLOSED') {
+              target.status = 'CLOSED';
+              target.closedAt = target.closedAt || new Date().toISOString();
+            }
+            didChange = true;
           } else if (outcomeStatus === 'SL_HIT' || milestone === 'SL_HIT' || (target.status === 'CLOSED' && target.pnl !== undefined && target.pnl < 0 && !outcomeStatus?.startsWith('TP'))) {
             effOutcome = 'SL_HIT';
           } else if (milestone === 'TP3' || outcomeStatus === 'TP3_HIT' || target.firstHitMilestone === 'TP3') {

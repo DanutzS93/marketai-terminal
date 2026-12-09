@@ -105,6 +105,8 @@ export interface TradingSignal {
     | 'MANUAL_BE'
     | 'MANUAL_CLOSED';
   firstHitMilestone?: 'TP1' | 'TP2' | 'TP3' | 'SL' | 'ENTRY' | 'PENDING' | 'CANCELLED' | 'MANUAL_CLOSE';
+  // True while the 80% TP1 mode has closed part of the position and the rest still runs to TP2.
+  tp1RunnerActive?: boolean;
   isBeHitAfterTp1?: boolean;
   isBeHitAfterTp2?: boolean;
   isEntryTriggered?: boolean;
