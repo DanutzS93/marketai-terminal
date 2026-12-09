@@ -902,7 +902,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
           )}
 
           {/* Target Levels Grid - Translucent Frosted Glass Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 my-5 relative z-10">
+          <div className={`grid grid-cols-2 ${featuredSignal.tp1PartialBe === true ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-3 my-5 relative z-10`}>
             {/* Entry Price Zone */}
             <div className="bg-[#0E1A36]/80 backdrop-blur-xl p-3.5 sm:p-4 rounded-xl border border-indigo-500/30 shadow-lg relative overflow-hidden group">
               <div className="absolute top-0 right-0 w-16 h-16 bg-indigo-500/10 rounded-full blur-xl pointer-events-none" />
@@ -969,7 +969,8 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
               </span>
             </div>
 
-            {/* Target 2 */}
+            {/* Target 2: only for the 80% + runner mode. A full close signal ends at TP1. */}
+            {featuredSignal.tp1PartialBe === true && (
             <div className={`p-3.5 sm:p-4 rounded-xl border shadow-lg backdrop-blur-xl relative overflow-hidden ${
               ['TP2_HIT', 'TP3_HIT'].includes(featuredSignal.outcomeStatus || '') 
                 ? 'bg-[#0B2A22]/90 border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.3)]' 
@@ -994,32 +995,8 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                 %
               </span>
             </div>
+            )}
 
-            {/* Target 3 */}
-            <div className={`p-3.5 sm:p-4 rounded-xl border shadow-lg backdrop-blur-xl relative overflow-hidden ${
-              featuredSignal.outcomeStatus === 'TP3_HIT' 
-                ? 'bg-[#151D48]/90 border-indigo-400 shadow-[0_0_25px_rgba(99,102,241,0.35)]' 
-                : 'bg-[#0E1632]/70 border-indigo-500/30'
-            }`}>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] text-indigo-400 uppercase font-bold block tracking-wider font-mono">
-                  Take Profit 3 (TP3)
-                </span>
-                {featuredSignal.outcomeStatus === 'TP3_HIT' && (
-                  <span className="text-[10px] bg-indigo-500 text-white font-mono font-bold px-1.5 py-0.5 rounded">MAX ATINS</span>
-                )}
-              </div>
-              <span className="text-lg sm:text-xl font-mono font-bold text-indigo-300 block">
-                ${formatSignalPrice(featuredSignal.targetPrice3, featuredSignal.instrumentId, featuredSignal.symbol)}
-              </span>
-              <span className="text-[11px] text-indigo-300/80 font-mono block mt-0.5 font-medium">
-                +
-                {Math.abs(
-                  ((featuredSignal.targetPrice3 - featuredSignal.entryPrice) / featuredSignal.entryPrice) * 100
-                ).toFixed(2)}
-                %
-              </span>
-            </div>
           </div>
 
           {/* Rationale & Plan Grid */}
@@ -1400,7 +1377,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                 <th className="px-1 py-2.5 text-center whitespace-nowrap">{lang === 'ro' ? 'TF' : 'TF'}</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Intrare' : 'Entry'}</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Stop Loss' : 'Stop Loss'}</th>
-                <th className="px-2.5 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Take Profit (1 / 2 / 3)' : 'Take Profit'}</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Take Profit (1 / 2)' : 'Take Profit'}</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Stare' : 'Status'}</th>
                 <th className="px-1 py-2.5 text-center whitespace-nowrap">{lang === 'ro' ? 'Scor' : 'Score'}</th>
                 {/* Rubrică PNL Curent sincronizat din MT5 / NinjaTrader */}

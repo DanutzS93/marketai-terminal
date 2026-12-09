@@ -870,7 +870,9 @@ export const RiskRulesConfigurationSection: React.FC<RiskRulesConfigurationSecti
                     </span>
                   </div>
                   <span className="text-[10px] text-slate-400 block mt-0.5">
-                    {lang === 'ro' ? 'Închide 80% la TP1, mută SL la Break-Even, restul de 20% merge spre TP2' : 'Closes 80% at TP1, moves SL to Break-Even, the remaining 20% runs to TP2'}
+                    {lang === 'ro'
+                      ? 'TP1 = 1:1 (închide 80%, mută SL la Break-Even), TP2 = 1:2 (țintă finală pentru restul de 20%)'
+                      : 'TP1 = 1:1 (closes 80%, moves SL to Break-Even), TP2 = 1:2 (final target for the remaining 20%)'}
                   </span>
                 </div>
                 <input

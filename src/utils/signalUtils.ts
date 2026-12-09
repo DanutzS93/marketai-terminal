@@ -520,7 +520,7 @@ export function calculateDynamicInstrumentTimeframeSL(
   return Number((p * factor).toFixed(2));
 }
 
-export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?: number, liveATR?: number): TradingSignal {
+export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?: number, liveATR?: number, tp1PartialBe: boolean = false): TradingSignal {
   if (!sig) return sig;
   const mPrice = liveMarketPrice || sig.currentMarketPrice || sig.entryPrice;
   if (!mPrice || mPrice <= 0) return sig;
@@ -616,11 +616,13 @@ export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?:
   const actualRisk = finalSLDist;
 
   // Calibrated Risk:Reward Ratios per Target
-  // TP1 = 1.2R. TP2 is the last target (there is no TP3 anymore).
+  // Full close mode: TP1 = 1.2R is the final target of the whole position.
+  // 80% + Break-Even runner mode: TP1 = 1.0R is the de-risk level (80% closes there, SL to BE),
+  // TP2 = 1:2 is the final target of the remaining 20% runner.
   // Scalp (1m, 5m, 15m): TP2 = 1:2.2
   // Swing (1h, 4h, 1D):  TP2 = 1:2.5
-  const tp1R = 1.2;
-  const tp2R = isScalp ? 2.2 : 2.5;
+  const tp1R = tp1PartialBe ? 1.0 : 1.2;
+  const tp2R = tp1PartialBe ? 2.0 : isScalp ? 2.2 : 2.5;
 
   let tp1: number, tp2: number;
   if (isBuy) {
@@ -661,7 +663,8 @@ export function validateAndFixSignalPrices(sig: TradingSignal, liveMarketPrice?:
     stopLoss: Number(sl.toFixed(decimals)),
     targetPrice1: Number(tp1.toFixed(decimals)),
     targetPrice2: Number(tp2.toFixed(decimals)),
-    riskRewardRatio: `1:${tp1R}`,
+    riskRewardRatio: tp1PartialBe ? '1:2' : `1:${tp1R}`,
+    tp1PartialBe: tp1PartialBe === true,
     outcomeStatus: initialOutcomeStatus,
     firstHitMilestone: initialFirstHit,
     atr: tfATR,
@@ -1209,6 +1212,38 @@ export function getTp1RunnerResult(sig?: Partial<TradingSignal> | null): Tp1Runn
   return 'none';
 }
 
+/**
+ * Achieved R:R for the 80% TP1 mode, derived from the real price distances of the signal
+ * (80% closed at TP1, 20% runner). No fixed 1.2R / 0.96R / 0.76R constants:
+ * - 'open' / 'be': 0.8 x the TP1 distance
+ * - 'sl': 0.8 x the TP1 distance minus the 1R lost on the 20% runner
+ * - 'tp2': 0.8 x the TP1 distance plus 0.2 x the TP2 distance
+ */
+export function getTp1PartialAchievedRR(
+  sig: Partial<TradingSignal> | null | undefined,
+  result: 'open' | 'be' | 'tp2' | 'sl'
+): number | null {
+  if (!sig) return null;
+  const entry = Number(sig.entryPrice);
+  const sl = Number(sig.stopLoss);
+  const tp1 = Number(sig.targetPrice1);
+  const riskDist = Math.abs(entry - sl);
+  if (!(entry > 0) || !(tp1 > 0) || !(riskDist > 0)) return null;
+  const tp1Rr = Math.abs(tp1 - entry) / riskDist;
+  if (result === 'open' || result === 'be') return Math.round(tp1Rr * 0.8 * 100) / 100;
+  if (result === 'sl') return Math.round((tp1Rr * 0.8 - 0.2) * 100) / 100;
+  const tp2 = Number(sig.targetPrice2);
+  if (!(tp2 > 0)) return null;
+  const tp2Rr = Math.abs(tp2 - entry) / riskDist;
+  return Math.round((tp1Rr * 0.8 + tp2Rr * 0.2) * 100) / 100;
+}
+
+/** Formats an achieved R:R for a label. Falls back to the old text only when the data is missing. */
+export function formatAchievedRR(rr: number | null): string | null {
+  if (rr === null || !isFinite(rr)) return null;
+  return `${rr.toFixed(2)}R`;
+}
+
 /** A signal whose outcome is already known: it must not be re-evaluated or excursion-logged anymore. */
 export function isFinalSignalOutcome(status?: string): boolean {
   if (!status) return false;
@@ -1493,8 +1528,11 @@ export function getOutcomeBadgeDetails(
     };
   }
   if (runnerResult === 'be') {
+    const rrText = formatAchievedRR(getTp1PartialAchievedRR(outcomeStatusOrSig as Partial<TradingSignal>, 'be'));
     return {
-      label: lang === 'ro' ? 'TP1 80% + Runner la Break-Even (0.96R) 🛡️' : 'TP1 80% + Runner at Break-Even (0.96R) 🛡️',
+      label: lang === 'ro'
+        ? `TP1 80% + Runner la Break-Even${rrText ? ` (${rrText})` : ''} 🛡️`
+        : `TP1 80% + Runner at Break-Even${rrText ? ` (${rrText})` : ''} 🛡️`,
       badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold',
       icon: '🛡️',
     };
@@ -1507,8 +1545,11 @@ export function getOutcomeBadgeDetails(
     };
   }
   if (runnerResult === 'sl') {
+    const rrText = formatAchievedRR(getTp1PartialAchievedRR(outcomeStatusOrSig as Partial<TradingSignal>, 'sl'));
     return {
-      label: lang === 'ro' ? 'TP1 80% + Runner pe Stop (0.76R) 🔻' : 'TP1 80% + Runner at Stop (0.76R) 🔻',
+      label: lang === 'ro'
+        ? `TP1 80% + Runner pe Stop${rrText ? ` (${rrText})` : ''} 🔻`
+        : `TP1 80% + Runner at Stop${rrText ? ` (${rrText})` : ''} 🔻`,
       badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40 font-bold',
       icon: '🔻',
     };

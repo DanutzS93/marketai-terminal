@@ -328,7 +328,7 @@ export const SignalPerformanceSummaryCard: React.FC<SignalPerformanceSummaryCard
             </div>
             <div className="grid grid-cols-3 gap-1.5 text-center text-[10px] font-mono font-bold">
               <div className="bg-emerald-950/60 text-emerald-300 p-1 rounded-md border border-emerald-500/30">
-                TP1-3: {totalWins}
+                TP1-2: {totalWins}
               </div>
               <div className="bg-rose-950/60 text-rose-300 p-1 rounded-md border border-rose-500/30">
                 SL: {slCount}

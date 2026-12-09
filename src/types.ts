@@ -111,6 +111,9 @@ export interface TradingSignal {
   tp1RunnerClosedAtBe?: boolean;
   // Single derived result of the 80% TP1 split. Read it through getTp1RunnerResult().
   tp1RunnerResult?: 'open' | 'be' | 'tp2' | 'sl' | 'tp1';
+  // True when the signal was generated in the 80% TP1 mode (SL to Break-Even, runner to TP2).
+  // Full close signals end at TP1, so their TP2 is not a real target.
+  tp1PartialBe?: boolean;
   isBeHitAfterTp1?: boolean;
   isBeHitAfterTp2?: boolean;
   isEntryTriggered?: boolean;

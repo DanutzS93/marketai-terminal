@@ -28,7 +28,7 @@ import {
   migrateAllDataToSupabase,
   checkSupabaseTablesExist,
 } from './src/utils/supabaseDb';
-import { filter30DaySignals, calculateDynamicInstrumentTimeframeSL, resolveAtrStopDistance, calculateSignalExcursion, getTp1RunnerResult, isFinalSignalOutcome } from './src/utils/signalUtils';
+import { filter30DaySignals, calculateDynamicInstrumentTimeframeSL, resolveAtrStopDistance, calculateSignalExcursion, getTp1RunnerResult, getTp1PartialAchievedRR, isFinalSignalOutcome } from './src/utils/signalUtils';
 import { isSignalExpiredByMarketClose, isMarketClosedUniversal } from './src/utils/marketSchedule';
 import { TradeSchedulerConfig, ScheduledTradeRow, ScheduledExecutionLog, InstrumentId, TimeFrame, DailyMacroBriefing } from './src/types';
 import { getDailyMacroBriefingWithCache } from './src/utils/dailyMacroBriefingService';
@@ -6430,7 +6430,7 @@ function getOrCalculateVolumeProfileLevelsServer(sig: any): { poc: number; val: 
   return { poc, val, vah };
 }
 
-function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?: number): any {
+function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?: number, tp1PartialBe: boolean = false): any {
   if (!sig) return sig;
   const mPrice = liveMarketPrice || sig.currentMarketPrice || sig.entryPrice;
   if (!mPrice || mPrice <= 0) return sig;
@@ -6532,8 +6532,8 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
   // TP1 = 1.2R and is a full close (no 70/30 scale-out, no break-even runner).
   // Scalp (1m, 5m, 15m): TP2 = 1:2.2 (last target)
   // Swing (1h, 4h, 1D):  TP2 = 1:2.5 (last target)
-  const tp1R = 1.2;
-  const tp2R = isScalp ? 2.2 : 2.5;
+  const tp1R = tp1PartialBe ? 1.0 : 1.2;
+  const tp2R = tp1PartialBe ? 2.0 : isScalp ? 2.2 : 2.5;
 
   let tp1: number, tp2: number;
   if (isBuy) {
@@ -6576,7 +6576,8 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
     stopLoss: Number(sl.toFixed(decimals)),
     targetPrice1: Number(tp1.toFixed(decimals)),
     targetPrice2: Number(tp2.toFixed(decimals)),
-    riskRewardRatio: `1:${tp1R}`,
+    riskRewardRatio: tp1PartialBe ? '1:2' : `1:${tp1R}`,
+    tp1PartialBe: tp1PartialBe === true,
     outcomeStatus: initialOutcomeStatus,
     firstHitMilestone: initialFirstHit,
     atr: tfATR,
@@ -6647,6 +6648,9 @@ app.post('/api/generate-ai-signal', async (req, res) => {
       }
     }
 
+    // Signal targets follow the user exit mode: full close at TP1, or 80% at TP1 + runner to TP2.
+    const tp1PartialBe = requestingUser?.riskSettings?.tp1PartialBe === true;
+
     // 2. AI Request Rate Limiting (max 15 requests/min)
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || req.socket.remoteAddress || 'unknown';
     const rateLimitKey = requestingUser ? `usr_${requestingUser.id}` : `ip_${clientIp}`;
@@ -6714,7 +6718,7 @@ app.post('/api/generate-ai-signal', async (req, res) => {
 
       if (isAdmin) {
         const rawSignal = buildDeterministicSignal(validId, timeframe, quote, strategy, isEn);
-        const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr);
+        const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr, tp1PartialBe);
         await attachSignalToUser(req, signal);
         return res.json({ signal });
       }
@@ -6753,8 +6757,13 @@ REAL-TIME LIVE MARKET DATA:
 DYNAMIC ATR VOLATILITY MANDATE FOR STOP LOSS & TAKE PROFITS:
 Anchor Stop Loss and Take Profit levels directly to live market volatility (Timeframe ATR = $${currentTfATR} pts, decimal precision: ${decimals}):
 - Stop Loss (SL): 1.6x ATR from Entry ($${(currentTfATR * 1.6).toFixed(decimals)} pts). You may widen it to sit just beyond the nearest key support/resistance, but it must NEVER be wider than 1.6x ATR.
-- Take Profit 1 (TP1): 1.2R from Entry ($${(currentTfATR * 1.92).toFixed(decimals)} pts). TP1 is a FULL CLOSE of the whole position (no partial scale-out, no break-even runner).
+${tp1PartialBe
+  ? `- Take Profit 1 (TP1): 1.0R from Entry ($${(currentTfATR * 1.6).toFixed(decimals)} pts). 80% of the position closes at TP1 and the Stop Loss moves to Entry (Break-Even).
+- Take Profit 2 (TP2): 2.0R from Entry ($${(currentTfATR * 3.2).toFixed(decimals)} pts). TP2 is the final target of the remaining 20% runner.
+- riskRewardRatio MUST be "1:2": the final target is a 1:2 risk:reward.`
+  : `- Take Profit 1 (TP1): 1.2R from Entry ($${(currentTfATR * 1.92).toFixed(decimals)} pts). TP1 is a FULL CLOSE of the whole position (no partial scale-out, no break-even runner).
 - Take Profit 2 (TP2): 2.5R from Entry ($${(currentTfATR * 4.0).toFixed(decimals)} pts)
+- riskRewardRatio MUST be "1:1.2".`}
 
 KEY ZONES & ORDER EXECUTION TYPE MANDATE (CRITICAL):
 The current live market price is EXACTLY $${quote.price}.
@@ -6802,7 +6811,7 @@ Generate valid JSON output:
   "stopLoss": number,
   "targetPrice1": number,
   "targetPrice2": number,
-  "riskRewardRatio": "1:1.2",
+  "riskRewardRatio": "${tp1PartialBe ? '1:2' : '1:1.2'}",
   "confidencePercent": number between 66 and 96 calculated dynamically based on RSI, MACD, and EMA alignment,
   "summaryRo": "Rezumat executiv în limba română de 1-2 propoziții concise precizând prețul de piață ($${quote.price}) și tipul de ordin.",
   "summaryEn": "1-2 sentence concise executive summary in English with live market price ($${quote.price}) and execution type.",
@@ -6920,7 +6929,7 @@ Generate valid JSON output:
           createdAt: new Date().toISOString(),
         };
 
-        const validated = validateAndFixSignalPrices(generatedSignal, quote.price, quote.atr);
+        const validated = validateAndFixSignalPrices(generatedSignal, quote.price, quote.atr, tp1PartialBe);
         await attachSignalToUser(req, validated);
         return res.json({ signal: validated });
       } catch (aiErr) {
@@ -6928,7 +6937,7 @@ Generate valid JSON output:
       }
 
     const rawSignal = buildDeterministicSignal(validId, timeframe, quote, strategy, isEn);
-    const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr);
+    const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr, tp1PartialBe);
     await attachSignalToUser(req, signal);
     return res.json({ signal });
   } catch (error: any) {
@@ -7519,7 +7528,7 @@ app.post('/api/user/trade-schedule/test-trigger', async (req, res) => {
     }
 
     const rawSignal = buildDeterministicSignal(instrumentId, timeframe, quote, strategy, false);
-    const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr);
+    const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr, user?.riskSettings?.tp1PartialBe === true);
     signal.userId = user.id;
     signal.targetAccounts = Array.isArray(targetAccounts) && targetAccounts.length > 0 ? targetAccounts : ['all'];
     signal.placedAccounts = {};
@@ -8384,7 +8393,7 @@ app.post('/api/mt5/account', async (req, res) => {
   if (nowMs - lastAccLog > 30000) {
     accLogMap.set(token, nowMs);
     pruneMapIfLarge(accLogMap);
-    console.log(`[MT5 EA Account Sync] Token: ${token.substring(0, 10)}... balance: ${accountBalance}, equity: ${equity}, accNum: ${accountNumber}, server: ${accountServer}, positions: ${Array.isArray(positions) ? positions.length : 0}, orders: ${Array.isArray(orders) ? orders.length : 0}, user: ${matchedUser ? matchedUser.username : 'none'}`);
+    console.log(`[MT5 EA Account Sync] balance: ${accountBalance}, equity: ${equity}, accNum: ${accountNumber}, server: ${accountServer}, positions: ${Array.isArray(positions) ? positions.length : 0}, orders: ${Array.isArray(orders) ? orders.length : 0}, user: ${matchedUser ? matchedUser.username : 'none'}`);
   }
 
   if (matchedUser) {
@@ -9249,19 +9258,16 @@ app.post('/api/mt5/update', async (req, res) => {
             else if (finalJStatus === 'BREAKEVEN') calculatedRr = 0;
             // 80% of the position closed at TP1: only 0.8 of the TP1 distance is banked so far.
             else if (finalJStatus === 'RUNNING') calculatedRr = Math.round(calculatedRr * 0.8 * 10) / 10;
-            // Runner stopped at Break-Even: 80% of the 1.2R TP1 distance, the 20% adds nothing.
-            if (isRunnerBeClosed) calculatedRr = 0.96;
-            // Runner stopped out: 80% of the TP1 distance minus the 1R lost on the remaining 20%.
-            if (isRunnerSl) {
-              const tp1Rr = Math.abs((Number(target.targetPrice1) || 0) - (Number(target.entryPrice) || 0)) / riskDist;
-              calculatedRr = Math.round((tp1Rr * 0.8 - 0.2) * 100) / 100;
-            }
-            // Runner closed at TP2: 80% of the TP1 distance plus 20% of the TP2 distance.
-            if (isRunnerTp2) {
-              const tp1Rr = Math.abs((Number(target.targetPrice1) || 0) - (Number(target.entryPrice) || 0)) / riskDist;
-              const tp2Rr = Math.abs((Number(target.targetPrice2) || 0) - (Number(target.entryPrice) || 0)) / riskDist;
-              calculatedRr = Math.round((tp1Rr * 0.8 + tp2Rr * 0.2) * 100) / 100;
-            }
+            // Runner exit (break-even, stop or TP2): 80% banked at TP1 plus the 20% runner exit,
+            // always derived from the real price distances through the shared helper.
+            const runnerRr = isRunnerBeClosed
+              ? getTp1PartialAchievedRR(target as any, 'be')
+              : isRunnerSl
+                ? getTp1PartialAchievedRR(target as any, 'sl')
+                : isRunnerTp2
+                  ? getTp1PartialAchievedRR(target as any, 'tp2')
+                  : null;
+            if (runnerRr !== null) calculatedRr = runnerRr;
 
             // A journal entry already written by the dashboard manual close keeps its realized PnL,
             // status, RR and exit price. The EA close report can carry 0.00 when the deal lookup
@@ -10477,7 +10483,7 @@ async function startServer() {
                 const strat = item.strategy || 'Auto Smart Structure';
 
                 const rawSignal = buildDeterministicSignal(item.instrumentId, tf, quote, strat, false);
-                const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr);
+                const signal = validateAndFixSignalPrices(rawSignal, quote.price, quote.atr, user?.riskSettings?.tp1PartialBe === true);
                 signal.userId = user.id;
                 signal.targetAccounts = Array.isArray(item.targetAccounts) && item.targetAccounts.length > 0 ? item.targetAccounts : ['all'];
                 signal.placedAccounts = {};

@@ -1,5 +1,5 @@
 import { TradingSignal, TradeJournalEntry, InstrumentId, MarketQuote } from '../types';
-import { getTp1RunnerResult } from './signalUtils';
+import { getTp1RunnerResult, getTp1PartialAchievedRR } from './signalUtils';
 
 export function getLocalDateKey(dateInput?: Date | string | number): string {
   const d = dateInput ? new Date(dateInput) : new Date();
@@ -67,19 +67,29 @@ export function calculateSignalAchievedRR(
       // 80% TP1 split: only 0.8 of the TP1 distance is banked, the runner adds little or nothing.
       const runner = getTp1RunnerResult(signal);
       if (runner === 'sl') {
-        // Runner stopped out: 80% of the TP1 distance minus the 1R lost on the 20%.
+        // Runner stopped out: 0.8 of the real TP1 distance minus the 1R lost on the 20% runner.
+        const derivedRr = getTp1PartialAchievedRR(signal, 'sl');
+        const rrValue = derivedRr ?? Math.round((rawRr * 0.8 - 0.2) * 100) / 100;
+        // The runner can drag the total below zero when the TP1 distance is shorter than 0.25R.
+        const status: 'WIN' | 'LOSS' | 'BREAKEVEN' = rrValue > 0 ? 'WIN' : rrValue < 0 ? 'LOSS' : 'BREAKEVEN';
+        const rrText = `${Math.abs(rrValue).toFixed(2)}R`;
         return {
-          rr: Math.round((Math.max(rawRr, 1.0) * 0.8 - 0.2) * 100) / 100,
-          status: 'WIN',
-          label: isRo ? 'TP1 80% + Runner pe Stop (0.76R) 🔻' : 'TP1 80% + Runner at Stop (0.76R) 🔻',
+          rr: rrValue,
+          status,
+          label: status === 'LOSS'
+            ? (isRo ? `TP1 80% + Runner pe Stop (-${rrText}) 🔻` : `TP1 80% + Runner at Stop (-${rrText}) 🔻`)
+            : (isRo ? `TP1 80% + Runner pe Stop (${rrText}) 🔻` : `TP1 80% + Runner at Stop (${rrText}) 🔻`),
         };
       }
       if (runner === 'be' || runner === 'open') {
+        const derivedRr = getTp1PartialAchievedRR(signal, runner);
+        const rrValue = derivedRr ?? Math.round(rawRr * 0.8 * 100) / 100;
+        const rrText = `${rrValue.toFixed(2)}R`;
         return {
-          rr: Math.round(Math.max(rawRr, 1.0) * 0.8 * 100) / 100,
+          rr: rrValue,
           status: 'WIN',
           label: runner === 'be'
-            ? (isRo ? 'TP1 80% + Runner la Break-Even (0.96R) 🛡️' : 'TP1 80% + Runner at Break-Even (0.96R) 🛡️')
+            ? (isRo ? `TP1 80% + Runner la Break-Even (${rrText}) 🛡️` : `TP1 80% + Runner at Break-Even (${rrText}) 🛡️`)
             : (isRo ? 'TP1 80% Închis (Runner Deschis) 🎯' : 'TP1 80% Closed (Runner Open) 🎯'),
         };
       }
