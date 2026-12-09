@@ -21,7 +21,7 @@ import { DailyMacroBriefingModal } from './components/DailyMacroBriefingModal';
 import { SessionProfitabilityBentoModule } from './components/SessionProfitabilityBentoModule';
 import { MarketQuote, TradingSignal, InstrumentId, TimeFrame, UserApiKeys, UserProfile, TradeJournalEntry, DailyMacroBriefing } from './types';
 import { evaluateSignalOutcome, filter30DaySignals, getTp1RunnerResult, isFinalSignalOutcome, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
-import { isPendingOrderAtBroker } from './utils/pendingOrder';
+import { hasBrokerPosition, isPendingOrderAtBroker } from './utils/pendingOrder';
 import { getMarketScheduleStatus, isSignalExpiredByMarketClose } from './utils/marketSchedule';
 import { INITIAL_SAMPLE_TRADES, isDemoOrSampleTrade, getLocalDateKey, formatTimeFromDate } from './utils/tradeJournalUtils';
 import { ShieldCheck, Info, Sparkles, BarChart2, Sliders, Newspaper, LayoutGrid, AlertTriangle } from 'lucide-react';
@@ -439,7 +439,9 @@ export default function App() {
                   const isExplicitManual = s.isManualClose === true || s.closedManually === true || (typeof s.outcomeStatus === 'string' && s.outcomeStatus.startsWith('MANUAL_'));
                   const isMt5Signal = Boolean(s.accountSource === 'MT5' || s.mt5Placed || s.placedAccounts?.['acc_1'] || s.placedAccounts?.['acc_2']);
                   const isMt5Connected = Boolean(data.user.mt5AccountNumber);
-                  const isConfirmedClosedInMt5 = isMt5Connected && isMt5Signal && !isMt5OpenPos && !isMt5PendingOrder;
+                  // Shared rule: an untriggered LIMIT/STOP order is pending, never closed.
+                  const isConfirmedClosedInMt5 =
+                    isMt5Connected && isMt5Signal && !hasBrokerPosition(data.user, s) && !isPendingOrderAtBroker(data.user, s);
 
                   const isClosedSignal =
                     s.status === 'CLOSED' ||
@@ -1819,7 +1821,9 @@ export default function App() {
         );
 
         const isMt5Signal = Boolean(sig.accountSource === 'MT5' || sig.mt5Placed);
-        const isConfirmedClosedInMt5 = Boolean(user?.mt5AccountNumber) && isMt5Signal && !isMt5Running && !isMt5Pending;
+        // Shared rule: an untriggered LIMIT/STOP order is pending, never closed.
+        const isConfirmedClosedInMt5 =
+          Boolean(user?.mt5AccountNumber) && isMt5Signal && !hasBrokerPosition(user, sig) && !isPendingOrderAtBroker(user, sig);
 
         const isClosedSignal =
           sig.status === 'CLOSED' ||

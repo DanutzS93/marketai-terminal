@@ -29,7 +29,7 @@ using NinjaTrader.NinjaScript.Indicators;
 #endregion
 
 // =========================================================================================
-//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.46 (Prop Firm & Futures Edition)
+//  MarketAI NinjaTrader 8 Auto-Trading Bridge v2.47 (Prop Firm & Futures Edition)
 //  Self-Contained C# NinjaScript Strategy with Live Risk Guard & Cloud Synchronization
 //  Compatible with: NinjaTrader 8, Apex Trader Funding, Topstep, MyFundedFutures, Bulenox
 // =========================================================================================
@@ -211,7 +211,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Refreshed on every price change, since Calculate = Calculate.OnPriceChange is the
             // strategy's existing default (set in State.SetDefaults) and is left untouched.
             strategyUnrealizedPnl = Position.MarketPosition != MarketPosition.Flat
-                ? Position.GetProfitLoss(Close[0], PerformanceUnit.Currency)
+                ? Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0])
                 : 0;
 
             // 80% mode (same as MT5): at TP1 close 80% of the position and move the stop to entry,
@@ -235,9 +235,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (partialQty >= Position.Quantity) partialQty = Position.Quantity - 1;
 
                         if (Position.MarketPosition == MarketPosition.Long)
-                            ExitLong(partialQty, activeEntrySignal);
+                            ExitLong(partialQty, "MarketAI_TP1_Partial", activeEntrySignal);
                         else
-                            ExitShort(partialQty, activeEntrySignal);
+                            ExitShort(partialQty, "MarketAI_TP1_Partial", activeEntrySignal);
 
                         didPartial = true;
                     }
@@ -259,7 +259,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 if (Position.MarketPosition == MarketPosition.Long)
                 {
-                    double currentStop = Position.AveragePrice - trailDistance;
                     double proposedStop = High[0] - trailDistance;
                     if (proposedStop > Position.AveragePrice)
                     {
@@ -268,7 +267,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else if (Position.MarketPosition == MarketPosition.Short)
                 {
-                    double currentStop = Position.AveragePrice + trailDistance;
                     double proposedStop = Low[0] + trailDistance;
                     if (proposedStop < Position.AveragePrice)
                     {
@@ -287,31 +285,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NotifyServerEntryFilled(activeSignalId);
             }
 
-            if (position.Instrument == Instrument && marketPosition == MarketPosition.Flat && !string.IsNullOrEmpty(activeSignalId))
+            // Only a filled entry can close. A working Limit / Stop never filled, so it is
+            // cancelled by the cancel path and must not be reported as a closed trade here.
+            if (position.Instrument == Instrument && marketPosition == MarketPosition.Flat && entryReported && !string.IsNullOrEmpty(activeSignalId))
             {
                 double realizedPnL = 0;
                 double exitPrice = 0;
-                bool foundTrade = false;
-                if (SystemPerformance.AllTrades.Count > 0)
+                // Account has no Trades collection: the strategy trade collection is the only source.
+                var strategyTrades = SystemPerformance.AllTrades;
+                if (strategyTrades.Count > 0)
                 {
-                    var lastTrade = SystemPerformance.AllTrades[SystemPerformance.AllTrades.Count - 1];
+                    Trade lastTrade = strategyTrades[strategyTrades.Count - 1];
                     realizedPnL = lastTrade.ProfitCurrency - (lastTrade.Commission > 0 ? lastTrade.Commission : 0);
-                    exitPrice = lastTrade.ExitPrice;
-                    foundTrade = true;
-                }
-                else if (Account != null && Account.Trades != null && Account.Trades.Count > 0)
-                {
-                    for (int t = Account.Trades.Count - 1; t >= 0; t--)
-                    {
-                        var at = Account.Trades[t];
-                        if (at.Instrument == Instrument)
-                        {
-                            realizedPnL = at.ProfitCurrency - (at.Commission > 0 ? at.Commission : 0);
-                            exitPrice = at.ExitPrice;
-                            foundTrade = true;
-                            break;
-                        }
-                    }
+                    // Trade has no ExitPrice member: the exit price lives on the exit execution.
+                    exitPrice = lastTrade.Exit != null ? lastTrade.Exit.Price : 0;
                 }
 
                 string outcome = realizedPnL > 0.01 ? "TP1_HIT" : (realizedPnL < -0.01 ? "SL_HIT" : "BREAKEVEN");
@@ -721,15 +708,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                     string newMilestone = isPendingOrder ? "PENDING_PLACED" : "ENTRY";
 
                     string jsonBody = string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
                         "{{\\"signal_id\\":\\"{0}\\",\\"status\\":\\"{1}\\",\\"outcomeStatus\\":\\"{2}\\",\\"milestone\\":\\"{3}\\",\\"accountNumber\\":\\"{4}\\",\\"accountServer\\":\\"NinjaTrader 8\\",\\"accountCompany\\":\\"{5}\\",\\"accountBalance\\":{6},\\"equity\\":{7}}}",
                         sigId,
                         newStatus,
                         newOutcome,
                         newMilestone,
-                        Account.Name,
-                        Account.ConnectionName ?? "NinjaTrader",
-                        Account.Get(AccountItem.CashValue, Currency.UsDollar),
-                        Account.Get(AccountItem.BuyingPower, Currency.UsDollar)
+                        Account != null ? Account.Name : "",
+                        GetConnectionName(),
+                        Account != null ? Account.Get(AccountItem.CashValue, Currency.UsDollar) : 0,
+                        Account != null ? Account.Get(AccountItem.NetLiquidation, Currency.UsDollar) : 0
                     );
 
                     var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
@@ -751,7 +739,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 try
                 {
                     double cash = Account != null ? Account.Get(AccountItem.CashValue, Currency.UsDollar) : 0;
-                    double equity = Account != null ? Account.Get(AccountItem.BuyingPower, Currency.UsDollar) : 0;
+                    double equity = Account != null ? Account.Get(AccountItem.NetLiquidation, Currency.UsDollar) : 0;
 
                     string jsonBody = string.Format(
                         System.Globalization.CultureInfo.InvariantCulture,
@@ -781,7 +769,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 try
                 {
                     double cash = Account != null ? Account.Get(AccountItem.CashValue, Currency.UsDollar) : 0;
-                    double equity = Account != null ? Account.Get(AccountItem.BuyingPower, Currency.UsDollar) : 0;
+                    double equity = Account != null ? Account.Get(AccountItem.NetLiquidation, Currency.UsDollar) : 0;
 
                     string jsonBody = string.Format(
                         System.Globalization.CultureInfo.InvariantCulture,
@@ -811,7 +799,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 try
                 {
                     double cash = Account != null ? Account.Get(AccountItem.CashValue, Currency.UsDollar) : 0;
-                    double equity = Account != null ? Account.Get(AccountItem.BuyingPower, Currency.UsDollar) : 0;
+                    double equity = Account != null ? Account.Get(AccountItem.NetLiquidation, Currency.UsDollar) : 0;
 
                     string jsonBody = string.Format(
                         System.Globalization.CultureInfo.InvariantCulture,
@@ -821,7 +809,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         pnl.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
                         exitPrice.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
                         Account != null ? Account.Name : "",
-                        Account != null ? (Account.ConnectionName ?? "NinjaTrader") : "NinjaTrader",
+                        GetConnectionName(),
                         cash.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
                         equity.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                     );
@@ -846,20 +834,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             try
             {
                 double cash = Account.Get(AccountItem.CashValue, Currency.UsDollar);
-                double buyingPower = Account.Get(AccountItem.BuyingPower, Currency.UsDollar);
                 double realizedPnL = Account.Get(AccountItem.RealizedProfitLoss, Currency.UsDollar);
                 double unrealizedPnL = Account.Get(AccountItem.UnrealizedProfitLoss, Currency.UsDollar);
-                double equity = cash + unrealizedPnL;
+                // Equity is the account net liquidation value, not the buying power.
+                double equity = Account.Get(AccountItem.NetLiquidation, Currency.UsDollar);
 
                 // Sync if balance changed or every few intervals
                 lastAccountBalance = cash;
                 lastAccountEquity = equity;
 
                 string jsonBody = string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
                     "{{\\"accountNumber\\":\\"{0}\\",\\"accountName\\":\\"{0}\\",\\"accountServer\\":\\"{1}\\",\\"accountCompany\\":\\"{2}\\",\\"accountCurrency\\":\\"USD\\",\\"accountBalance\\":{3},\\"equity\\":{4},\\"realizedPnL\\":{5},\\"unrealizedPnL\\":{6}}}",
                     Account.Name,
-                    "NinjaTrader 8 (" + (Account.ConnectionName ?? "Live") + ")",
-                    Account.ConnectionName ?? "NinjaTrader",
+                    "NinjaTrader 8 (" + GetConnectionName() + ")",
+                    GetConnectionName(),
                     cash.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
                     equity.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
                     realizedPnL.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
@@ -876,6 +865,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             catch { }
         }
         #endregion
+
+        // Account has no ConnectionName member: the connection name is Connection.Options.Name.
+        private string GetConnectionName()
+        {
+            try
+            {
+                if (Account != null && Account.Connection != null && Account.Connection.Options != null)
+                    return Account.Connection.Options.Name;
+            }
+            catch { }
+            return "NinjaTrader";
+        }
 
         #region JSON Helper Parsers (Zero External Dependencies)
         private string ExtractJsonString(string json, string key)
