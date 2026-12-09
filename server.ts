@@ -50,6 +50,48 @@ const serverCancelledSignalIds = new Set<string>();
  * True only when a bridge (MT5 / NinjaTrader) actually placed this signal. Closing anything else
  * from the dashboard must not queue a bridge close: there is no position or order to close.
  */
+/** True when the broker snapshot reports a live position for this signal. */
+function userHasBrokerPosition(user: any, sig: any): boolean {
+  if (!sig) return false;
+  const positions = Array.isArray(user?.mt5OpenPositions) ? user.mt5OpenPositions : [];
+  const id = String(sig.id ?? '');
+  const isTriggered = sig.isEntryTriggered === true || sig.status === 'RUNNING' || sig.outcomeStatus === 'RUNNING';
+  return positions.some((p: any) => p && (
+    (p.signalId && String(p.signalId) === id) ||
+    (p.signal_id && String(p.signal_id) === id) ||
+    (isTriggered && p.symbol && symbolsMatch(sig.instrumentId, sig.symbol, String(p.symbol)))
+  ));
+}
+
+/**
+ * True only for a signal that is a pending order at the broker.
+ * A signal with a live position is never pending. Without broker data, a LIMIT/STOP signal that
+ * never triggered counts as pending.
+ */
+function isPendingOrderAtBroker(user: any, sig: any): boolean {
+  if (!sig) return false;
+  if (userHasBrokerPosition(user, sig)) return false;
+
+  const positions = Array.isArray(user?.mt5OpenPositions) ? user.mt5OpenPositions : [];
+  const orders = Array.isArray(user?.mt5OpenOrders) ? user.mt5OpenOrders : [];
+  const id = String(sig.id ?? '');
+  // An order that carries a signal id belongs only to that signal. The symbol is a fallback only
+  // for orders without a signal id, so an order of another signal on the same symbol is ignored.
+  const matches = (o: any) => {
+    if (!o) return false;
+    const orderSignalId = String(o.signalId || o.signal_id || '');
+    if (orderSignalId) return orderSignalId === id;
+    return Boolean(o.symbol) && symbolsMatch(sig.instrumentId, sig.symbol, String(o.symbol));
+  };
+
+  if (orders.some(matches)) return true;
+  if (orders.length > 0 || positions.length > 0) return false;
+
+  const neverTriggered = sig.isEntryTriggered !== true;
+  const isPendingType = /LIMIT|STOP/.test(String(sig.executionType || '').toUpperCase());
+  return neverTriggered && isPendingType;
+}
+
 function isBridgePlacedSignal(sig: any): boolean {
   if (!sig) return false;
   if (sig.mt5Placed === true || sig.ninjaTraderPlaced === true) return true;
@@ -1502,8 +1544,9 @@ app.post('/api/user/close-trade', async (req, res) => {
       if (s.id === signalId) {
         targetSig = s;
         // A pending order has no open position: a manual close cancels it, it does not close a trade.
-        // No PnL and no journal entry, same as the close-all command.
-        if (s.isEntryTriggered !== true && s.status !== 'RUNNING' && s.outcomeStatus !== 'RUNNING') {
+        // No PnL and no journal entry, same as the close-all command. The broker snapshot decides:
+        // a signal that still has a live position is never a pending order.
+        if (isPendingOrderAtBroker(user, s)) {
           targetIsPendingOrder = true;
           return {
             ...s,
@@ -1651,7 +1694,7 @@ app.post('/api/user/close-all-trades', async (req, res) => {
     user.signals = user.signals.map((s) => {
       if (targetIds.includes(String(s.id))) {
         // A pending order has no open position: closing it means a cancel, not a manual close with PnL.
-        const isPendingOrder = s.isEntryTriggered !== true && s.status !== 'RUNNING' && s.outcomeStatus !== 'RUNNING';
+        const isPendingOrder = isPendingOrderAtBroker(user, s);
         if (isPendingOrder) {
           return {
             ...s,

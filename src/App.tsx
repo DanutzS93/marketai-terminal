@@ -20,7 +20,7 @@ import { UsdHighImpactWarningModal, EconomicNewsEvent } from './components/UsdHi
 import { DailyMacroBriefingModal } from './components/DailyMacroBriefingModal';
 import { SessionProfitabilityBentoModule } from './components/SessionProfitabilityBentoModule';
 import { MarketQuote, TradingSignal, InstrumentId, TimeFrame, UserApiKeys, UserProfile, TradeJournalEntry, DailyMacroBriefing } from './types';
-import { evaluateSignalOutcome, filter30DaySignals, getTp1RunnerResult, isFinalSignalOutcome, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
+import { evaluateSignalOutcome, filter30DaySignals, getTp1RunnerResult, isFinalSignalOutcome, isPendingOrderAtBroker, mergeSignals, reconcileSignalsWithJournal, symbolsMatch } from './utils/signalUtils';
 import { getMarketScheduleStatus, isSignalExpiredByMarketClose } from './utils/marketSchedule';
 import { INITIAL_SAMPLE_TRADES, isDemoOrSampleTrade, getLocalDateKey, formatTimeFromDate } from './utils/tradeJournalUtils';
 import { ShieldCheck, Info, Sparkles, BarChart2, Sliders, Newspaper, LayoutGrid, AlertTriangle } from 'lucide-react';
@@ -1188,8 +1188,8 @@ export default function App() {
     if (!targetSig) return;
 
     // A pending order has no open position: closing it means a cancel, not a closed trade with PnL.
-    const isPendingOrder = targetSig.isEntryTriggered !== true && targetSig.status !== 'RUNNING' && targetSig.outcomeStatus !== 'RUNNING';
-    if (isPendingOrder) {
+    // The broker positions decide this: a signal with a live position is never a pending order.
+    if (isPendingOrderAtBroker(user, targetSig)) {
       const cancelIso = new Date().toISOString();
       setSignals((prev) =>
         prev.map((s) =>
@@ -1376,8 +1376,8 @@ export default function App() {
       prev.map((s) => {
         if (closingIds.includes(s.id)) {
           // A pending order has no open position: close all cancels it, it is not a closed trade.
-          const isPendingOrder = s.isEntryTriggered !== true && s.status !== 'RUNNING' && s.outcomeStatus !== 'RUNNING';
-          if (isPendingOrder) {
+          // The broker positions decide this: a signal with a live position is never a pending order.
+          if (isPendingOrderAtBroker(user, s)) {
             return {
               ...s,
               status: 'CANCELLED' as const,
