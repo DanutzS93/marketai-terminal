@@ -85,9 +85,14 @@ function isPendingOrderAtBroker(user: any, sig: any): boolean {
   };
 
   if (orders.some(matches)) return true;
-  if (orders.length > 0 || positions.length > 0) return false;
 
-  const neverTriggered = sig.isEntryTriggered !== true;
+  // The signal itself decides when the broker data has no row for it: an entry that never
+  // triggered is a cancel, not a closed trade. Other orders or positions of the account must
+  // not change this, otherwise a pending order gets a profit or a loss.
+  const neverTriggered =
+    sig.isEntryTriggered !== true &&
+    sig.status !== 'RUNNING' &&
+    sig.outcomeStatus !== 'RUNNING';
   const isPendingType = /LIMIT|STOP/.test(String(sig.executionType || '').toUpperCase());
   return neverTriggered && isPendingType;
 }
