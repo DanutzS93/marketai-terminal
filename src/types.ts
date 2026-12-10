@@ -174,6 +174,12 @@ export interface TradingSignal {
     poc?: number;
     val?: number;
     vah?: number;
+    /**
+     * STRUCTURE = real swing levels or order blocks, so the lists can be called
+     * support and resistance. DERIVED = numbers around the entry, shown with
+     * neutral labels only.
+     */
+    source?: 'STRUCTURE' | 'DERIVED';
   };
   orderFlow?: {
     delta: number;

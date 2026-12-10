@@ -1940,6 +1940,30 @@ function stringSeedHash(str: string): number {
 }
 
 /**
+ * True when the support and resistance lists hold real swing levels or order blocks.
+ * A signal without a real level keeps calculated numbers, so no screen may call them
+ * support and resistance.
+ */
+export function hasRealKeyLevels(sig: Pick<TradingSignal, 'keyLevels'> | null | undefined): boolean {
+  return sig?.keyLevels?.source === 'STRUCTURE';
+}
+
+/**
+ * Labels for the two key level lists. Real swing levels get the support and
+ * resistance names; calculated numbers get neutral labels.
+ */
+export function getKeyLevelLabels(
+  sig: Pick<TradingSignal, 'keyLevels'> | null | undefined,
+  lang: string
+): { resistance: string; support: string } {
+  const isRo = lang === 'ro';
+  if (hasRealKeyLevels(sig)) {
+    return { resistance: isRo ? 'Rezistențe' : 'Resistances', support: isRo ? 'Suporturi' : 'Supports' };
+  }
+  return { resistance: isRo ? 'Peste intrare' : 'Above entry', support: isRo ? 'Sub intrare' : 'Below entry' };
+}
+
+/**
  * Ensures Volume Profile Key Levels (POC, VAL, VAH) exist on a signal
  */
 export function getOrCalculateVolumeProfileLevels(sig: TradingSignal): { poc: number; val: number; vah: number } {

@@ -28,7 +28,7 @@ import {
   Check,
 } from 'lucide-react';
 import { TradingSignal, InstrumentId, TimeFrame, UserProfile, MarketQuote } from '../types';
-import { getOutcomeBadgeDetails, getEffectiveOutcomeStatus, isFinalSignalOutcome, getLocalizedSignalText, formatFullDateTime, getCancellationReason, calculateExecutionType, getOrCalculateVolumeProfileLevels, formatSignalPrice, calculateTradePnLMetrics, calculateSignalStats, isSignalWin, isSignalLoss, isSignalCancelled } from '../utils/signalUtils';
+import { getOutcomeBadgeDetails, getEffectiveOutcomeStatus, isFinalSignalOutcome, getLocalizedSignalText, formatFullDateTime, getCancellationReason, calculateExecutionType, getOrCalculateVolumeProfileLevels, formatSignalPrice, calculateTradePnLMetrics, calculateSignalStats, isSignalWin, isSignalLoss, isSignalCancelled, getKeyLevelLabels } from '../utils/signalUtils';
 import { getMarketScheduleStatus } from '../utils/marketSchedule';
 import { SignalHistoryStatsModal } from './SignalHistoryStatsModal';
 import { SignalDetailsModal } from './SignalDetailsModal';
@@ -1079,7 +1079,9 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                   })()}
 
                   <div>
-                    <span className="text-slate-400 block text-[11px] font-semibold font-mono">{lang === 'ro' ? 'Rezistențe:' : 'Resistances:'}</span>
+                    <span className="text-slate-400 block text-[11px] font-semibold font-mono">
+                      {getKeyLevelLabels(featuredSignal, lang).resistance}:
+                    </span>
                     <div className="flex flex-wrap gap-1.5 mt-1 font-mono">
                       {featuredSignal.keyLevels.resistance.map((res, idx) => (
                         <span key={idx} className="bg-rose-950/60 text-rose-300 border border-rose-500/30 px-2 py-0.5 rounded-md text-[11px] font-bold">
@@ -1089,7 +1091,9 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                     </div>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px] font-semibold font-mono">{lang === 'ro' ? 'Suporturi:' : 'Supports:'}</span>
+                    <span className="text-slate-400 block text-[11px] font-semibold font-mono">
+                      {getKeyLevelLabels(featuredSignal, lang).support}:
+                    </span>
                     <div className="flex flex-wrap gap-1.5 mt-1 font-mono">
                       {featuredSignal.keyLevels.support.map((sup, idx) => (
                         <span key={idx} className="bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-md text-[11px] font-bold">

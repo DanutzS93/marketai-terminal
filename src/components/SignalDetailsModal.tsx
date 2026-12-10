@@ -23,7 +23,7 @@ import {
   DollarSign,
 } from 'lucide-react';
 import { TradingSignal, UserProfile, MarketQuote } from '../types';
-import { getOutcomeBadgeDetails, getEffectiveOutcomeStatus, getLocalizedSignalText, formatFullDateTime, getCancellationReason, calculateExecutionType, getOrCalculateVolumeProfileLevels, formatSignalPrice, calculateTradePnLMetrics } from '../utils/signalUtils';
+import { getOutcomeBadgeDetails, getEffectiveOutcomeStatus, getLocalizedSignalText, formatFullDateTime, getCancellationReason, calculateExecutionType, getOrCalculateVolumeProfileLevels, formatSignalPrice, calculateTradePnLMetrics, getKeyLevelLabels } from '../utils/signalUtils';
 import { OrderFlowWidget } from './OrderFlowWidget';
 
 interface SignalDetailsModalProps {
@@ -516,13 +516,17 @@ export const SignalDetailsModal: React.FC<SignalDetailsModalProps> = ({
 
                 <div className="space-y-1 text-xs">
                   <div className="flex items-center gap-2 font-mono">
-                    <span className="text-rose-400 font-semibold">{lang === 'ro' ? 'Rezistențe:' : 'Resistances:'}</span>
+                    <span className="text-rose-400 font-semibold">
+                      {getKeyLevelLabels(signal, lang).resistance}:
+                    </span>
                     <span className="text-slate-200">
                       {signal.keyLevels.resistance.map((r) => `${r}`).join(', ')}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 font-mono">
-                    <span className="text-emerald-400 font-semibold">{lang === 'ro' ? 'Suporturi:' : 'Supports:'}</span>
+                    <span className="text-emerald-400 font-semibold">
+                      {getKeyLevelLabels(signal, lang).support}:
+                    </span>
                     <span className="text-slate-200">
                       {signal.keyLevels.support.map((s) => `${s}`).join(', ')}
                     </span>

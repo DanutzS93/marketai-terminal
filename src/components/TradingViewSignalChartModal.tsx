@@ -41,6 +41,7 @@ import {
   calculateExecutionType,
   getLocalizedSignalText,
   formatFullDateTime,
+  hasRealKeyLevels,
 } from '../utils/signalUtils';
 
 // TradingView official widget symbol mappings
@@ -334,7 +335,12 @@ export const TradingViewSignalChartModal: React.FC<TradingViewSignalChartModalPr
         });
       }
 
-      (signal.keyLevels.support || []).slice(0, 2).forEach((sup, idx) => {
+      // Support and resistance lines only for real levels: the calculated numbers
+      // around the entry must not appear as S1/S2 and R1/R2.
+      const supportLines = hasRealKeyLevels(signal) ? signal.keyLevels.support || [] : [];
+      const resistanceLines = hasRealKeyLevels(signal) ? signal.keyLevels.resistance || [] : [];
+
+      supportLines.slice(0, 2).forEach((sup, idx) => {
         if (typeof sup === 'number' && !isNaN(sup) && sup > 0) {
           addSafePriceLine({
             price: sup,
@@ -347,7 +353,7 @@ export const TradingViewSignalChartModal: React.FC<TradingViewSignalChartModalPr
         }
       });
 
-      (signal.keyLevels.resistance || []).slice(0, 2).forEach((res, idx) => {
+      resistanceLines.slice(0, 2).forEach((res, idx) => {
         if (typeof res === 'number' && !isNaN(res) && res > 0) {
           addSafePriceLine({
             price: res,

@@ -2963,6 +2963,36 @@ function pickStructureEntry(
   return { entry: Number(entry.toFixed(decimals)), level: level.price, kind: level.kind };
 }
 
+// Real swing levels and order blocks on each side of the entry, used as support and
+// resistance. Returns null when no real level sits on both sides, so the caller can
+// mark its numbers as calculated instead of real support and resistance.
+function buildRealKeyLevels(
+  structure: LiveMarketStructure | null | undefined,
+  entry: number,
+  decimals: number
+): { resistance: number[]; support: number[] } | null {
+  if (!structure?.available || !entry || structure.levels.length === 0) return null;
+  const supports = structure.levels
+    .filter((l) => l.price < entry)
+    .slice(-2)
+    .map((l) => Number(l.price.toFixed(decimals)));
+  const resistances = structure.levels
+    .filter((l) => l.price > entry)
+    .slice(0, 2)
+    .map((l) => Number(l.price.toFixed(decimals)));
+  if (supports.length === 0 || resistances.length === 0) return null;
+  return { resistance: resistances, support: supports };
+}
+
+// Entry-based numbers. They feed the stop and the targets, and they are shown as
+// calculated levels when no real level sits on both sides of the entry.
+function buildDerivedKeyLevels(entry: number, decimals: number): { resistance: number[]; support: number[] } {
+  return {
+    resistance: [Number((entry * 1.008).toFixed(decimals)), Number((entry * 1.018).toFixed(decimals))],
+    support: [Number((entry * 0.992).toFixed(decimals)), Number((entry * 0.982).toFixed(decimals))],
+  };
+}
+
 function trendBlocksTrade(trend: HtfTrend, isBuy: boolean): boolean {
   return (trend === 'BEARISH' && isBuy) || (trend === 'BULLISH' && !isBuy);
 }
@@ -6870,7 +6900,13 @@ function getOrCalculateVolumeProfileLevelsServer(sig: any): { poc: number; val: 
   return { poc, val, vah };
 }
 
-function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?: number, tp1PartialBe: boolean = false): any {
+function validateAndFixSignalPrices(
+  sig: any,
+  liveMarketPrice?: number,
+  liveATR?: number,
+  tp1PartialBe: boolean = false,
+  structure?: LiveMarketStructure | null
+): any {
   if (!sig) return sig;
   const mPrice = liveMarketPrice || sig.currentMarketPrice || sig.entryPrice;
   if (!mPrice || mPrice <= 0) return sig;
@@ -6952,11 +6988,41 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
     }
   }
 
-  // Stop Loss: real ATR distance adjusted to market structure, hard-capped at 1.6x ATR
+  // The stop and the targets read the entry-based numbers only, so a real market
+  // level can never move the risk of the signal.
+  const riskLevels = buildDerivedKeyLevels(entry, decimals);
+
+  // Support and resistance are built around the final entry, so a level labelled
+  // support never sits above the entry. Real levels are used only when one sits on
+  // each side of the entry; otherwise the entry-based numbers stay, marked as calculated.
+  let finalKeyLevels: any = sig.keyLevels;
+  if (sig.keyLevels?.source === 'STRUCTURE') {
+    const real = buildRealKeyLevels(structure, entry, decimals);
+    finalKeyLevels = real
+      ? { ...real, source: 'STRUCTURE' as const }
+      : { ...riskLevels, source: 'DERIVED' as const };
+  } else if (sig.keyLevels) {
+    const supports = (sig.keyLevels.support || [])
+      .filter((lvl: number) => typeof lvl === 'number' && lvl > 0 && lvl < entry)
+      .sort((a: number, b: number) => a - b)
+      .slice(-2);
+    const resistances = (sig.keyLevels.resistance || [])
+      .filter((lvl: number) => typeof lvl === 'number' && lvl > entry)
+      .sort((a: number, b: number) => a - b)
+      .slice(0, 2);
+    finalKeyLevels = {
+      ...sig.keyLevels,
+      support: supports.length > 0 ? supports : riskLevels.support,
+      resistance: resistances.length > 0 ? resistances : riskLevels.resistance,
+      source: 'DERIVED' as const,
+    };
+  }
+
+  // Stop Loss: real ATR distance from the entry-based levels, hard-capped at 1.6x ATR
   const { stopDistance: atrSLDist, atrMultiplier: slATRMult } = resolveAtrStopDistance(
     entry,
     isBuy,
-    sig.keyLevels,
+    riskLevels,
     tfATR,
     decimals
   );
@@ -7031,7 +7097,7 @@ function validateAndFixSignalPrices(sig: any, liveMarketPrice?: number, liveATR?
 
   const vp = getOrCalculateVolumeProfileLevelsServer(updated);
   updated.keyLevels = {
-    ...updated.keyLevels,
+    ...finalKeyLevels,
     poc: vp.poc,
     val: vp.val,
     vah: vp.vah,
@@ -7420,7 +7486,13 @@ Generate valid JSON output:
           rationale: parsedData.rationaleRo || parsedData.rationaleEn || parsedData.rationale || buildFallback3StepRationale(quote, validId, timeframe, executionType, false),
           rationaleRo: parsedData.rationaleRo || parsedData.rationale || buildFallback3StepRationale(quote, validId, timeframe, executionType, false),
           rationaleEn: parsedData.rationaleEn || buildFallback3StepRationale(quote, validId, timeframe, executionType, true),
-          keyLevels: parsedData.keyLevels || { resistance: [quote.high * 1.01], support: [quote.low * 0.99] },
+          // Same rule as the deterministic path: real levels only when the AI entry sits on one.
+          keyLevels: (() => {
+            const real = aiHasRealLevel ? buildRealKeyLevels(liveStructure, entryPrice, decimals) : null;
+            if (real) return { ...real, source: 'STRUCTURE' as const };
+            if (parsedData.keyLevels) return { ...parsedData.keyLevels, source: 'DERIVED' as const };
+            return { ...buildDerivedKeyLevels(entryPrice, decimals), source: 'DERIVED' as const };
+          })(),
           indicators: parsedData.indicators || {
             rsiStatus: `RSI ${quote.rsi}`,
             macdStatus: 'MACD Confirmed',
@@ -7437,7 +7509,7 @@ Generate valid JSON output:
           structureKind: aiStructureLevel !== null ? aiStructureKind : undefined,
         };
 
-        const validated = validateAndFixSignalPrices(generatedSignal, quote.price, quote.atr, tp1PartialBe);
+        const validated = validateAndFixSignalPrices(generatedSignal, quote.price, quote.atr, tp1PartialBe, liveStructure);
         await attachSignalToUser(req, validated);
         return res.json({ signal: validated });
       } catch (aiErr) {
@@ -7857,10 +7929,14 @@ function buildDeterministicSignal(
     rationale: rationaleRo,
     rationaleRo,
     rationaleEn,
-    keyLevels: {
-      resistance: [Number((entry * 1.008).toFixed(decimals)), Number((entry * 1.018).toFixed(decimals))],
-      support: [Number((entry * 0.992).toFixed(decimals)), Number((entry * 0.982).toFixed(decimals))],
-    },
+    // Support and resistance come from real levels when the entry sits on one.
+    // Otherwise the numbers stay as calculated offsets, marked so no screen
+    // labels them as support or resistance.
+    keyLevels: (() => {
+      const real = hasRealLevel ? buildRealKeyLevels(structure, entry, decimals) : null;
+      if (real) return { ...real, source: 'STRUCTURE' as const };
+      return { ...buildDerivedKeyLevels(entry, decimals), source: 'DERIVED' as const };
+    })(),
     indicators: {
       rsiStatus: `RSI ${quote.rsi}`,
       macdStatus: `MACD Histogram ${quote.macd.histogram}`,
@@ -7882,7 +7958,7 @@ function buildDeterministicSignal(
     structureKind: structureLevel !== null ? structureKind : undefined,
   };
 
-  return validateAndFixSignalPrices(rawDetSig, quote.price, quote.atr);
+  return validateAndFixSignalPrices(rawDetSig, quote.price, quote.atr, false, structure);
 }
 
 // Applies rule 1 and rule 2 to the deterministic engine and returns one result:
@@ -7931,7 +8007,7 @@ async function generateGovernedSignal(
     };
   }
 
-  return { signal: validateAndFixSignalPrices(raw, quote.price, quote.atr, tp1PartialBe) };
+  return { signal: validateAndFixSignalPrices(raw, quote.price, quote.atr, tp1PartialBe, structure) };
 }
 
 // Regenerate user MT5 API key endpoint (Only on explicit user request)
