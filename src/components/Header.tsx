@@ -10,7 +10,6 @@ import {
   X,
   BarChart2,
   Sparkles,
-  Sliders,
   Newspaper,
   LayoutGrid,
   User,
@@ -30,7 +29,7 @@ import { MarketQuote, InstrumentId, UserProfile, SubscriptionTier } from '../typ
 import { getMarketScheduleStatus } from '../utils/marketSchedule';
 import { isTabLocked, canAccessEaExecution, TIER_CONFIGS } from '../utils/subscriptionTiers';
 
-export type ActiveTab = 'overview' | 'signals' | 'scheduler' | 'journal' | 'rules' | 'risk' | 'macro';
+export type ActiveTab = 'overview' | 'signals' | 'scheduler' | 'journal' | 'risk' | 'macro';
 
 interface HeaderProps {
   quotes: Record<InstrumentId, MarketQuote>;
@@ -153,14 +152,6 @@ export const Header: React.FC<HeaderProps> = ({
       icon: <CalendarDays className="w-4 h-4 text-emerald-400" />,
     },
     {
-      id: 'rules',
-      labelRo: 'Reguli Personalizate',
-      labelEn: 'Custom Rules',
-      shortLabelRo: 'Reguli Custom',
-      shortLabelEn: 'Custom Rules',
-      icon: <Sliders className="w-4 h-4 text-indigo-400" />,
-    },
-    {
       id: 'risk',
       labelRo: 'Reguli Risc & Motor EA',
       labelEn: 'Risk Rules & EA Engine',
@@ -186,67 +177,28 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className={`sticky top-0 shadow-[0_10px_35px_rgba(0,0,0,0.6)] backdrop-blur-2xl ${isMenuOpen ? 'z-[100]' : 'z-40'}`}>
       {/* Top Navbar in Liquid Frosted Glass */}
-      <div className="bg-[#0B1326]/75 backdrop-blur-2xl text-white px-4 sm:px-6 py-2.5 border-b border-white/10 flex items-center justify-between gap-3 shadow-2xl relative z-[60]">
+      <div className="bg-[#0B1422]/95 backdrop-blur-xl text-white px-4 sm:px-6 py-3 border-b border-white/[0.08] flex items-center justify-between gap-3 relative z-[60]">
         {/* Subtle top edge specular reflection */}
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent pointer-events-none" />
 
         {/* Brand & Logo */}
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 sm:w-9 sm:h-9 bg-gradient-to-br from-indigo-500 via-indigo-600 to-indigo-800 rounded-xl flex items-center justify-center font-black text-lg sm:text-xl italic text-white shadow-[0_0_20px_rgba(99,102,241,0.5)] border border-indigo-400/40">
-            Σ
-          </div>
+          <img src="/marketai-symbol.svg" alt="MarketAI" className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl shadow-[0_4px_14px_rgba(0,0,0,0.28)]" />
           <div>
             <div className="flex items-center gap-1.5">
               <h1 className="text-sm sm:text-base md:text-lg font-black tracking-tight text-white flex items-center gap-1 font-sans">
-                MARKET<span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-cyan-300 to-indigo-300">AI</span>
-                <span className="text-[9px] sm:text-[10px] uppercase font-mono font-extrabold px-2 py-0.5 rounded-full liquid-indigo text-indigo-200 border border-indigo-400/40 shadow-[0_0_12px_rgba(99,102,241,0.25)]">
-                  TERMINAL PRO
+                MARKET<span className="text-[#71D9C8]">AI</span>
+                <span className="hidden sm:inline-flex text-[9px] uppercase font-mono font-bold tracking-wide px-2 py-0.5 rounded-full bg-white/[0.04] text-slate-300 border border-white/[0.09]">
+                  TRADING INTELLIGENCE
                 </span>
               </h1>
             </div>
             <p className="text-[10px] sm:text-[11px] text-slate-400 hidden md:flex items-center gap-1.5 font-medium">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{lang === 'ro' ? 'Terminal Analiză & Execuție AI • LSE Quant Feed • Live Data' : 'AI Analysis & Execution Terminal • LSE Quant Feed • Live Data'}</span>
+              <span>{lang === 'ro' ? 'Analiză de piață și execuție asistată de AI • Date live' : 'AI market analysis and assisted execution • Live data'}</span>
             </p>
           </div>
         </div>
-
-        {/* Center Desktop Navigation Items */}
-        <nav className="hidden lg:flex items-center gap-1 bg-slate-950/70 p-1 rounded-xl border border-white/10 backdrop-blur-xl shadow-inner">
-          {navItems.map((item) => {
-            const isActive = activeTab === item.id;
-            const isLocked = isTabLocked(item.id, userTier, isAdmin);
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleNavClick(item.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  isActive
-                    ? 'liquid-indigo text-white font-bold shadow-[0_0_15px_rgba(99,102,241,0.35)] border border-indigo-400/40'
-                    : isLocked
-                    ? 'text-slate-400/80 hover:text-slate-200 hover:bg-white/5 border border-transparent'
-                    : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'
-                }`}
-                title={isLocked ? (lang === 'ro' ? 'Funcție Blocată în Pachetul Curent' : 'Feature Locked in Current Tier') : undefined}
-              >
-                {item.icon}
-                <span>{lang === 'ro' ? item.labelRo : item.labelEn}</span>
-                {isLocked && (
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0 ml-0.5" />
-                )}
-                {item.badge !== undefined && item.badge > 0 && (
-                  <span
-                    className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold font-mono ${
-                      isActive ? 'bg-white text-indigo-950 font-black' : 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/30'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
 
         {/* Right Section: Language Toggle & 3-Line Dropdown Menu Button */}
         <div className="flex items-center gap-2">
@@ -266,8 +218,8 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => setIsMenuOpen(!isMenuOpen)}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl transition cursor-pointer border text-xs font-semibold shadow-md active:scale-95 ${
                 isMenuOpen
-                  ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white border-indigo-400/80 shadow-[0_0_20px_rgba(99,102,241,0.5)] ring-2 ring-indigo-400/40'
-                  : 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-white/10 hover:border-white/25'
+                  ? 'bg-gradient-to-r from-slate-700 to-slate-800 text-white border-teal-300/50 shadow-[0_4px_16px_rgba(0,0,0,0.35)] ring-1 ring-teal-300/20'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 border-white/[0.09] hover:border-white/[0.16]'
               }`}
               title={lang === 'ro' ? 'Meniu Platformă & Cont' : 'Platform & Account Menu'}
               aria-label="Menu"
@@ -332,7 +284,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setIsMenuOpen(false);
                         onOpenAuthModal();
                       }}
-                      className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 border border-indigo-400/40 cursor-pointer"
+                      className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-slate-700 to-slate-800 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 border border-indigo-400/40 cursor-pointer"
                     >
                       <User className="w-4 h-4" />
                       <span>{lang === 'ro' ? 'Conectare / Înregistrare' : 'Sign In / Register'}</span>
@@ -483,7 +435,7 @@ export const Header: React.FC<HeaderProps> = ({
                       onRefresh();
                     }}
                     disabled={isRefreshing}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-semibold text-xs transition shadow-md shadow-indigo-600/30 disabled:opacity-50 cursor-pointer border border-indigo-400/40"
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-gradient-to-r from-slate-700 to-slate-800 hover:from-indigo-500 hover:to-indigo-600 text-white font-semibold text-xs transition shadow-md shadow-indigo-600/30 disabled:opacity-50 cursor-pointer border border-indigo-400/40"
                   >
                     <div className="flex items-center gap-2">
                       <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
@@ -569,6 +521,21 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
+      {/* DESKTOP NAVIGATION ROW, centered above the trading accounts and bridges */}
+      <nav aria-label={lang === 'ro' ? 'Navigare principală' : 'Main navigation'} className="hidden lg:flex bg-[#0A1220]/95 backdrop-blur-xl border-b border-white/[0.07] px-4 py-2.5 items-center justify-center gap-1 shadow-inner select-none relative z-10">
+        {navItems.map((item) => {
+          const isActive = activeTab === item.id;
+          const isLocked = isTabLocked(item.id, userTier, isAdmin);
+          return (
+            <button key={item.id} onClick={() => handleNavClick(item.id)} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${isActive ? 'liquid-indigo text-white font-bold shadow-[0_0_15px_rgba(99,102,241,0.35)] border border-indigo-400/40' : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'}`} title={isLocked ? (lang === 'ro' ? 'Funcție Blocată în Pachetul Curent' : 'Feature Locked in Current Tier') : undefined}>
+              {item.icon}<span>{lang === 'ro' ? item.labelRo : item.labelEn}</span>
+              {isLocked && <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0 ml-0.5" />}
+              {item.badge !== undefined && item.badge > 0 && <span className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold font-mono ${isActive ? 'bg-white text-indigo-950 font-black' : 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/30'}`}>{item.badge}</span>}
+            </button>
+          );
+        })}
+      </nav>
+
       {/* MOBILE HORIZONTAL NAVIGATION ROW (Directly visible on Mobile & Tablet in Header) */}
       <nav
         id="mobile-navigation-row"
@@ -611,7 +578,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* SECOND HEADER BAR: TRADING ACCOUNTS & AUTOMATED BRIDGES (Centered) */}
       <div
         id="trading-bridges-subbar"
-        className="bg-[#080E1E]/95 backdrop-blur-2xl border-b border-white/10 px-3 sm:px-6 py-2 shadow-[0_4px_20px_rgba(0,0,0,0.4)] flex items-center justify-center gap-2.5 sm:gap-4 flex-wrap relative z-10 select-none"
+        className="bg-[#0B1523]/95 backdrop-blur-xl border-b border-white/[0.07] px-3 sm:px-6 py-2 shadow-[0_4px_20px_rgba(0,0,0,0.4)] flex items-center justify-center gap-2.5 sm:gap-4 flex-wrap relative z-10 select-none"
       >
         {/* MT5 Account Pill with Live Balance & Equity */}
         <button

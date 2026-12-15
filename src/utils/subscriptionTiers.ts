@@ -49,20 +49,18 @@ export const TIER_CONFIGS: Record<SubscriptionTier, TierConfig> = {
     badgeText: 'text-amber-300',
     badgeBorder: 'border-amber-400/40',
     iconText: '🥇',
-    descriptionRo: 'Acces extins: Toate funcțiile Basic + Execuție Automată EA MT5 & NinjaTrader + Reguli Personalizate și Motor de Risc.',
-    descriptionEn: 'Advanced access: All Basic features + MT5 & NinjaTrader EA Auto-Execution + Custom Rules and Risk Engine.',
+    descriptionRo: 'Acces extins: Toate funcțiile Basic + Execuție Automată EA MT5 & NinjaTrader + Motor de Risc.',
+    descriptionEn: 'Advanced access: All Basic features + MT5 & NinjaTrader EA Auto-Execution + Risk Engine.',
     allowedFeaturesRo: [
       'Toate beneficiile din Pachetul Basic',
       'Execuție automată către MetaTrader 5 (MT5 Bridge)',
       'Execuție automată către NinjaTrader 8 (NT8 Bridge)',
-      'Reguli Personalizate de Generare Semnale',
       'Motor Institutional de Gestiune Risc & Trailing Stop',
     ],
     allowedFeaturesEn: [
       'All Basic Package benefits included',
       'Automated execution to MetaTrader 5 (MT5 Bridge)',
       'Automated execution to NinjaTrader 8 (NT8 Bridge)',
-      'Custom Signal Generation Rule Engine',
       'Institutional Risk Management & Trailing Stop Engine',
     ],
   },
@@ -109,7 +107,7 @@ export function isTabLocked(
 
   // Basic tier: only allowed overview, signals, journal, macro
   if (tier === 'basic') {
-    return tab === 'scheduler' || tab === 'rules' || tab === 'risk';
+    return tab === 'scheduler' || tab === 'risk';
   }
 
   return false;
@@ -131,6 +129,6 @@ export function canAccessEaExecution(
  */
 export function getRequiredTierForTab(tab: ActiveTab): SubscriptionTier | null {
   if (tab === 'scheduler') return 'diamond';
-  if (tab === 'rules' || tab === 'risk') return 'gold';
+  if (tab === 'risk') return 'gold';
   return null;
 }

@@ -77,7 +77,6 @@ export interface StoredUser {
   tradeJournal?: any[];
   deletedSignalIds?: string[];
   deletedJournalTradeIds?: string[];
-  customRules?: any[];
   accountBalance?: number;
   equity?: number;
   leverage?: number;
@@ -207,8 +206,9 @@ function sanitizeUserObj(user: StoredUser): StoredUser {
     tokens = tokens.slice(-50);
   }
 
+  const { customRules: _removedCustomRules, ...userWithoutCustomRules } = user as StoredUser & { customRules?: unknown };
   return {
-    ...user,
+    ...userWithoutCustomRules,
     token: userToken || (tokens.length > 0 ? tokens[tokens.length - 1] : ''),
     tokens,
     signals: cleanSignals || [],
@@ -418,7 +418,6 @@ export async function initUsersDbCache(): Promise<void> {
                 ...mergedUsers[sbUser.id],
                 ...sbUser,
                 signals: sbUser.signals?.length ? sbUser.signals : mergedUsers[sbUser.id].signals,
-                customRules: sbUser.customRules?.length ? sbUser.customRules : mergedUsers[sbUser.id].customRules,
                 tradeJournal: sbUser.tradeJournal?.length ? sbUser.tradeJournal : mergedUsers[sbUser.id].tradeJournal,
               };
             } else {
@@ -436,6 +435,7 @@ export async function initUsersDbCache(): Promise<void> {
     // granted admin by username, so demote any other such records on load.
     const adminId = 'usr_admin_001';
     for (const user of Object.values(mergedUsers)) {
+      delete (user as StoredUser & { customRules?: unknown }).customRules;
       if (user.id !== adminId && (user.role === 'admin' || user.username.toLowerCase() === 'admin')) {
         user.role = 'user';
       }
@@ -457,7 +457,6 @@ export async function initUsersDbCache(): Promise<void> {
         status: 'active',
         subscriptionExpiresAt: '2099-12-31T23:59:59.000Z',
         signals: [],
-        customRules: [],
         apiKeys: {},
         tradeJournal: [],
       };

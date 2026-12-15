@@ -9,7 +9,6 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
-  Sliders,
   ShieldCheck,
   Zap,
 } from 'lucide-react';
@@ -61,23 +60,6 @@ export const LockedFeatureCard: React.FC<LockedFeatureCardProps> = ({
         'Automatic high-confidence signal filtering engine',
         'Hands-free execution directly to broker via MT5 / NinjaTrader Bridge',
         'Detailed execution logs and multi-account target allocation',
-      ],
-    },
-    rules: {
-      titleRo: 'Reguli Personalizate de Generare Semnale',
-      titleEn: 'Custom Signal Generation Rules',
-      subtitleRo: 'Configurare parametri avansați pentru algoritmii de generare semnale AI pe indici și aur.',
-      subtitleEn: 'Configure advanced custom parameters for AI signal generation algorithms across indices and gold.',
-      icon: <Sliders className="w-8 h-8 text-indigo-400" />,
-      bulletsRo: [
-        'Ajustare scor minim de intrare și filtre de volatilitate ATR',
-        'Condiții personalizate de Smart Money Concepts (BOS / FVG / Liquidity Sweeps)',
-        'Filtre de știri economice și protecție împotriva spread-urilor mărite',
-      ],
-      bulletsEn: [
-        'Fine-tune minimum score thresholds and dynamic ATR volatility filters',
-        'Custom Smart Money Concepts logic (BOS / FVG / Liquidity Sweeps)',
-        'Macroeconomic news filters and high-spread avoidance safeguards',
       ],
     },
     risk: {
