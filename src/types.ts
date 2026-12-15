@@ -107,6 +107,8 @@ export interface TradingSignal {
   isEntryTriggered?: boolean;
   mt5Placed?: boolean;
   mt5PlacedAt?: string;
+  closeRequested?: boolean;
+  closeRequestedAt?: string;
   ninjaTraderPlaced?: boolean;
   ninjaTraderPlacedAt?: string;
   targetAccounts?: string[]; // e.g. ['all'] or ['acc_1', 'acc_2']

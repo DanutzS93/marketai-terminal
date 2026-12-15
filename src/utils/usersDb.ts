@@ -101,6 +101,7 @@ export interface StoredUser {
     ninjaTraderApiKey?: string;
   };
   mt5ProcessedSignalIds?: string[];
+  mt5CloseRequests?: Record<string, string[]>;
   ninjaTraderProcessedSignalIds?: string[];
   bridgeAccounts?: BridgeAccount[];
   tradeScheduler?: TradeSchedulerConfig;

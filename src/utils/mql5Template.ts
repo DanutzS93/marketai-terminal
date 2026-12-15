@@ -2234,13 +2234,20 @@ void FetchAndExecuteSignals()
 
                   if(shouldClose)
                   {
-                     trade.PositionClose(posTicket);
-                     Sleep(100);
-                     double exitPr = 0.0;
-                     double realizedPnl = GetRealizedProfitForPosition(posTicket, exitPr);
-                     Print("MarketAI: Position #", posTicket, " (Signal: ", (sigToCheck != "" ? sigToCheck : comment), ") on ", posSym, " closed via Web Terminal command! Realized PnL: $", DoubleToString(realizedPnl, 2));
-                     SendTradeUpdate((sigToCheck != "" ? sigToCheck : comment), "CLOSED", (realizedPnl > 0 ? "TP1_HIT" : "SL_HIT"), "CLOSED_VIA_TERMINAL", realizedPnl, exitPr);
-                     if(activeSignalId == sigToCheck || activeSignalId == comment) activeSignalId = "";
+                     bool closeRequestAccepted = trade.PositionClose(posTicket);
+                     Sleep(300);
+                     if(closeRequestAccepted && !PositionSelectByTicket(posTicket))
+                     {
+                        double exitPr = 0.0;
+                        double realizedPnl = GetRealizedProfitForPosition(posTicket, exitPr);
+                        Print("MarketAI: Position #", posTicket, " (Signal: ", (sigToCheck != "" ? sigToCheck : comment), ") confirmed closed via Web Terminal command. Realized PnL: $", DoubleToString(realizedPnl, 2));
+                        SendTradeUpdate((sigToCheck != "" ? sigToCheck : comment), "CLOSED", (realizedPnl > 0 ? "MANUAL_PROFIT" : (realizedPnl < 0 ? "MANUAL_LOSS" : "MANUAL_BE")), "MANUAL_CLOSE", realizedPnl, exitPr, true);
+                        if(activeSignalId == sigToCheck || activeSignalId == comment) activeSignalId = "";
+                     }
+                     else
+                     {
+                        Print("MarketAI: Close request for position #", posTicket, " was not confirmed. Retrying on next poll.");
+                     }
                   }
                }
             }

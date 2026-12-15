@@ -428,18 +428,8 @@ export default function App() {
                   );
 
                   const isExplicitManual = s.isManualClose === true || s.closedManually === true || (typeof s.outcomeStatus === 'string' && s.outcomeStatus.startsWith('MANUAL_'));
-                  const isMt5Signal = Boolean(s.accountSource === 'MT5' || s.mt5Placed || s.placedAccounts?.['acc_1'] || s.placedAccounts?.['acc_2']);
-                  const isMt5Connected = Boolean(data.user.mt5AccountNumber);
-                  const isConfirmedClosedInMt5 = isMt5Connected && isMt5Signal && !isMt5OpenPos && !isMt5PendingOrder;
-
                   const isClosedSignal =
-                    s.status === 'CLOSED' ||
-                    s.status === 'CANCELLED' ||
-                    s.closedAt !== undefined ||
-                    srv.status === 'CLOSED' ||
-                    srv.status === 'CANCELLED' ||
-                    srv.closedAt !== undefined ||
-                    (isConfirmedClosedInMt5 && (srv.status === 'CLOSED' || s.status === 'RUNNING')) ||
+                    ((!isMt5OpenPos && !isMt5PendingOrder) && (s.status === 'CLOSED' || s.status === 'CANCELLED' || s.closedAt !== undefined || srv.status === 'CLOSED' || srv.status === 'CANCELLED' || srv.closedAt !== undefined)) ||
                     (!isMt5OpenPos && !isMt5PendingOrder && (
                       (isExplicitManual && s.closedAt !== undefined) ||
                       s.outcomeStatus === 'CANCELLED' ||
@@ -485,10 +475,7 @@ export default function App() {
                   }
 
                   const srvIsClosed =
-                    newStatus === 'CLOSED' ||
-                    srv.status === 'CLOSED' ||
-                    srv.status === 'CANCELLED' ||
-                    srv.realizedProfit !== undefined ||
+                    ((!isMt5OpenPos && !isMt5PendingOrder) && (newStatus === 'CLOSED' || srv.status === 'CLOSED' || srv.status === 'CANCELLED' || srv.realizedProfit !== undefined)) ||
                     (typeof srv.outcomeStatus === 'string' && (
                       srv.outcomeStatus.startsWith('MANUAL_') ||
                       ['TP3_HIT', 'SL_HIT', 'CANCELLED'].includes(srv.outcomeStatus)
@@ -1171,6 +1158,21 @@ export default function App() {
   const handleCloseTrade = async (signalId: string) => {
     const targetSig = reconciledSignals.find((s) => s.id === signalId) || signals.find((s) => s.id === signalId);
     if (!targetSig) return;
+    const isMt5Managed = Boolean(targetSig.accountSource === 'MT5' || targetSig.mt5Placed || Object.values(targetSig.placedAccounts || {}).some((a: any) => a?.platform === 'MT5'));
+    if (isMt5Managed) {
+      const token = authToken || localStorage.getItem('market_ai_auth_token');
+      if (token) {
+        try {
+          const response = await fetch('/api/user/close-trade', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ signalId }),
+          });
+          if (!response.ok) throw new Error(`Close request failed (${response.status})`);
+          setSignals((prev) => prev.map((s) => s.id === signalId ? { ...s, closeRequested: true, closeRequestedAt: new Date().toISOString() } : s));
+        } catch (err) { console.warn('MT5 close request failed:', err); }
+      }
+      return;
+    }
     const liveQ = quotes[targetSig.instrumentId];
     const exitPrice = liveQ && liveQ.price > 0 ? liveQ.price : (targetSig?.currentMarketPrice || targetSig?.entryPrice || 0);
 
@@ -1322,6 +1324,8 @@ export default function App() {
     setSignals((prev) =>
       prev.map((s) => {
         if (closingIds.includes(s.id)) {
+          const isMt5Managed = Boolean(s.accountSource === 'MT5' || s.mt5Placed || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5'));
+          if (isMt5Managed) return { ...s, closeRequested: true, closeRequestedAt: nowIso };
           const liveQ = quotes[s.instrumentId];
           const exitPrice = liveQ && liveQ.price > 0 ? liveQ.price : (s.currentMarketPrice || s.entryPrice || 0);
           const isBuy = (s.type || '').toUpperCase().includes('BUY');
@@ -1742,14 +1746,10 @@ export default function App() {
           )
         );
 
-        const isMt5Signal = Boolean(sig.accountSource === 'MT5' || sig.mt5Placed);
-        const isConfirmedClosedInMt5 = Boolean(user?.mt5AccountNumber) && isMt5Signal && !isMt5Running && !isMt5Pending;
-
         const isClosedSignal =
           sig.status === 'CLOSED' ||
           sig.status === 'CANCELLED' ||
           sig.closedAt !== undefined ||
-          isConfirmedClosedInMt5 ||
           sig.outcomeStatus === 'CANCELLED' ||
           sig.outcomeStatus === 'TP3_HIT' ||
           sig.outcomeStatus === 'SL_HIT' ||
@@ -1799,6 +1799,20 @@ export default function App() {
               isEntryTriggered: false,
               currentMarketPrice: (liveQuote && liveQuote.price) || sig.currentMarketPrice,
             };
+          }
+          return sig;
+        }
+
+        // For broker positions, only MT5 can confirm SL/TP or manual closure.
+        // Public quotes are not a substitute for execution/deal history.
+        if (isMt5Running) {
+          const brokerPosition = user?.mt5OpenPositions?.find((p: any) =>
+            p && ((p.signalId && String(p.signalId) === String(sig.id)) || (p.symbol && symbolsMatch(sig.instrumentId, sig.symbol, p.symbol)))
+          );
+          const brokerOutcome = ['TP1_HIT', 'TP2_HIT'].includes(sig.outcomeStatus || '') ? sig.outcomeStatus : 'RUNNING';
+          if (sig.status !== 'RUNNING' || sig.outcomeStatus !== brokerOutcome || (brokerPosition?.profit !== undefined && sig.liveProfit !== brokerPosition.profit)) {
+            hasChanges = true;
+            return { ...sig, status: 'RUNNING' as const, outcomeStatus: brokerOutcome as TradingSignal['outcomeStatus'], isEntryTriggered: true, liveProfit: brokerPosition?.profit ?? sig.liveProfit };
           }
           return sig;
         }

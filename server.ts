@@ -1200,6 +1200,8 @@ app.post('/api/user/close-trade', async (req, res) => {
     user.signals = user.signals.map((s) => {
       if (s.id === signalId) {
         targetSig = s;
+        const signalIsMt5Managed = Boolean(s.accountSource === 'MT5' || s.mt5Placed || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5'));
+        if (signalIsMt5Managed) return { ...s, closeRequested: true, closeRequestedAt: nowIso };
         const finalExit = exitPrice || s.currentMarketPrice || s.entryPrice;
         const isBuy = (s.type || '').toUpperCase().includes('BUY');
         const riskDist = Math.max(0.0001, Math.abs(s.entryPrice - s.stopLoss));
@@ -1225,6 +1227,24 @@ app.post('/api/user/close-trade', async (req, res) => {
       }
       return s;
     });
+  }
+
+  const isMt5Managed = Boolean(targetSig && (
+    targetSig.accountSource === 'MT5' || targetSig.mt5Placed || targetSig.mt5Ticket ||
+    Object.values(targetSig.placedAccounts || {}).some((a: any) => a?.platform === 'MT5')
+  ));
+  if (isMt5Managed && targetSig) {
+    const accountIds = Object.entries(targetSig.placedAccounts || {}).filter(([, a]: any) => a?.platform === 'MT5').map(([id]) => id);
+    const ids = accountIds.length ? accountIds : ['acc_1'];
+    user.mt5CloseRequests = user.mt5CloseRequests || {};
+    for (const accountId of ids) {
+      user.mt5CloseRequests[accountId] = Array.from(new Set([...(user.mt5CloseRequests[accountId] || []), String(signalId)]));
+    }
+    targetSig.closeRequested = true;
+    targetSig.closeRequestedAt = nowIso;
+    await saveUsersDb(users, user.id);
+    invalidateMt5SignalsCache(user.id);
+    return res.json({ success: true, closeRequested: true, signalId: String(signalId) });
   }
 
   // Update or insert into user.tradeJournal
@@ -1319,9 +1339,22 @@ app.post('/api/user/close-all-trades', async (req, res) => {
         .map((s: any) => String(s.id));
 
   const nowIso = new Date().toISOString();
+  const mt5SignalsToClose = (user.signals || []).filter((s: any) => targetIds.includes(String(s.id)) &&
+    (s.accountSource === 'MT5' || s.mt5Placed || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5')));
+  user.mt5CloseRequests = user.mt5CloseRequests || {};
+  for (const sig of mt5SignalsToClose) {
+    const accountIds = Object.entries(sig.placedAccounts || {}).filter(([, a]: any) => a?.platform === 'MT5').map(([id]) => id);
+    for (const accountId of (accountIds.length ? accountIds : ['acc_1'])) {
+      user.mt5CloseRequests[accountId] = Array.from(new Set([...(user.mt5CloseRequests[accountId] || []), String(sig.id)]));
+    }
+    sig.closeRequested = true;
+    sig.closeRequestedAt = nowIso;
+  }
+  const mt5CloseIdSet = new Set(mt5SignalsToClose.map((s: any) => String(s.id)));
   if (Array.isArray(user.signals)) {
     user.signals = user.signals.map((s) => {
       if (targetIds.includes(String(s.id))) {
+        if (mt5CloseIdSet.has(String(s.id))) return { ...s, closeRequested: true, closeRequestedAt: nowIso };
         const matchingJournal = Array.isArray(journalEntries) ? journalEntries.find((j: any) => j && (j.linkedSignalId === String(s.id) || j.id === `sig_journal_${s.id}`)) : null;
         const finalExit = matchingJournal?.exitPrice || s.currentMarketPrice || s.entryPrice || 0;
         const finalPnl = matchingJournal?.pnl ?? s.pnl;
@@ -1350,6 +1383,7 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   if (Array.isArray(journalEntries)) {
     for (const jEntry of journalEntries) {
       if (!jEntry) continue;
+      if (jEntry.linkedSignalId && mt5CloseIdSet.has(String(jEntry.linkedSignalId))) continue;
       if (delSetCloseAll.has(jEntry.id) || (jEntry.linkedSignalId && delSetCloseAll.has(jEntry.linkedSignalId)) || delSetCloseAll.has(`sig_journal_${jEntry.id}`)) {
         continue;
       }
@@ -1363,7 +1397,7 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   }
 
   serverActiveSignals = serverActiveSignals.map((s) => {
-    if (targetIds.includes(String(s.id))) {
+    if (targetIds.includes(String(s.id)) && !mt5CloseIdSet.has(String(s.id))) {
       return {
         ...s,
         status: 'CANCELLED',
@@ -1377,8 +1411,9 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   });
 
   await saveUsersDb(users, user.id);
+  invalidateMt5SignalsCache(user.id);
 
-  return res.json({ success: true, closedCount: targetIds.length, deletedSignalIds: user.deletedSignalIds });
+  return res.json({ success: true, closedCount: targetIds.length - mt5CloseIdSet.size, closeRequestedCount: mt5CloseIdSet.size, deletedSignalIds: user.deletedSignalIds });
 });
 
 // Admin CRM Helper
@@ -3936,14 +3971,21 @@ app.get('/api/candles', async (req, res) => {
     }
     if (historicalCandles.length > 0) {
       const lastBar = historicalCandles[historicalCandles.length - 1];
-      if (currentLivePrice > 0 && Math.abs(currentLivePrice - lastBar.close) / lastBar.close < 0.1) {
+      // Do not mix a hard-coded fallback (or an unrelated feed) into real Yahoo OHLC bars.
+      // Only merge the LSE tick when it is close enough to the Yahoo instrument price.
+      const hasComparableLiveTick = Boolean(
+        liveTick && typeof liveTick.price === 'number' && liveTick.price > 0 &&
+        Math.abs(liveTick.price - lastBar.close) / lastBar.close < 0.02
+      );
+      const chartLivePrice = hasComparableLiveTick ? Number(liveTick!.price.toFixed(decimals)) : lastBar.close;
+      if (hasComparableLiveTick) {
         lastBar.high = Math.max(lastBar.high, currentLivePrice);
         lastBar.low = Math.min(lastBar.low, currentLivePrice);
         lastBar.close = currentLivePrice;
       }
       return res.json({ symbol: symbolParam, lseSymbol, yahooSymbol: yahooInstrument, timeframe,
         candlesCount: historicalCandles.length, isSynthetic: false, source: 'Yahoo Finance OHLC',
-        currentLivePrice, candles: historicalCandles });
+        currentLivePrice: chartLivePrice, candles: historicalCandles });
     }
 
     const storeKey = `${lseSymbol}_${timeframe}`;
@@ -3984,8 +4026,8 @@ app.get('/api/candles', async (req, res) => {
       lseSymbol,
       timeframe,
       candlesCount: candles.length,
-      isSynthetic: false,
-      source: 'LSE',
+      isSynthetic: !liveTick,
+      source: liveTick ? 'LSE tick-built OHLC' : 'synthetic fallback (no live tick / OHLC source)',
       currentLivePrice,
       candles,
     });
@@ -7729,6 +7771,8 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     ...userDeletedIds,
   ])).filter((id) => id && id !== 'CLOSE_ALL' && id !== 'ALL' && id.length >= 8);
   const cancelledIds = allCancelled.slice(-100);
+  const closeRequestedIds = (matchedUser.mt5CloseRequests?.[matchedAccountId] || []).map(String);
+  const brokerCloseIds = Array.from(new Set([...cancelledIds, ...closeRequestedIds])).slice(-100);
   const placedIds = Array.from(processedSet).slice(-100);
 
   const userRisk = matchedUser.riskSettings || {};
@@ -7766,7 +7810,7 @@ app.all(['/api/mt5/signals', '/api/mt5/signals/poll'], (req, res) => {
     activeSignalsCount: formattedSignals.length,
     signals: formattedSignals,
     placed_ids: placedIds,
-    cancelled_ids: cancelledIds,
+    cancelled_ids: brokerCloseIds,
     riskRules: effectiveRiskRules,
   };
 
@@ -7877,7 +7921,6 @@ app.post('/api/mt5/account', async (req, res) => {
 
     // Detect pending limit orders that were cancelled/deleted directly from MT5 (e.g. user clicked X on Buy Limit / Sell Limit)
     if (Array.isArray(orders)) {
-      const prevOrders = Array.isArray(matchedUser.mt5OpenOrders) ? matchedUser.mt5OpenOrders : [];
       matchedUser.mt5OpenOrders = orders;
       didChange = true;
 
@@ -7916,25 +7959,6 @@ app.post('/api/mt5/account', async (req, res) => {
         }
       }
 
-      for (const oldO of prevOrders) {
-        if (!oldO || !oldO.signalId) continue;
-        const oldSigId = String(oldO.signalId);
-        // If pending order disappeared from active pending orders and was NOT filled into open positions, it was deleted/cancelled in MT5
-        if (!currentOrderSigIds.has(oldSigId) && !currentPosSigIds.has(oldSigId)) {
-          if (Array.isArray(matchedUser.signals)) {
-            const cancelledSig = matchedUser.signals.find((s: any) => String(s.id) === oldSigId || String(s.signal_id) === oldSigId);
-            if (cancelledSig && cancelledSig.status !== 'CANCELLED' && cancelledSig.status !== 'CLOSED') {
-              cancelledSig.status = 'CANCELLED';
-              cancelledSig.outcomeStatus = 'CANCELLED';
-              cancelledSig.isManualClose = true;
-              cancelledSig.closedManually = true;
-              cancelledSig.cancelReasonRo = 'Ordin pending anulat manual direct din MT5 ✋';
-              cancelledSig.closedAt = cancelledSig.closedAt || new Date().toISOString();
-              didChange = true;
-            }
-          }
-        }
-      }
     }
 
     if (Array.isArray(positions)) {
@@ -7973,8 +7997,9 @@ app.post('/api/mt5/account', async (req, res) => {
               sig.status = 'RUNNING';
               sChanged = true;
             }
-            if (sig.outcomeStatus !== 'RUNNING' && !['TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT', 'CANCELLED'].includes(sig.outcomeStatus)) {
+            if (sig.outcomeStatus !== 'RUNNING' && !['TP1_HIT', 'TP2_HIT'].includes(sig.outcomeStatus)) {
               sig.outcomeStatus = 'RUNNING';
+              if (['TP3', 'SL', 'CANCELLED', 'MANUAL_CLOSE'].includes(sig.firstHitMilestone || '')) sig.firstHitMilestone = 'ENTRY';
               sChanged = true;
             }
             if (!sig.isEntryTriggered) {
@@ -8033,8 +8058,9 @@ app.post('/api/mt5/account', async (req, res) => {
               sig.status = 'RUNNING';
               sChanged = true;
             }
-            if (sig.outcomeStatus !== 'RUNNING' && !['TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT', 'CANCELLED'].includes(sig.outcomeStatus)) {
+            if (sig.outcomeStatus !== 'RUNNING' && !['TP1_HIT', 'TP2_HIT'].includes(sig.outcomeStatus)) {
               sig.outcomeStatus = 'RUNNING';
+              if (['TP3', 'SL', 'CANCELLED', 'MANUAL_CLOSE'].includes(sig.firstHitMilestone || '')) sig.firstHitMilestone = 'ENTRY';
               sChanged = true;
             }
             if (!sig.isEntryTriggered) {
@@ -8053,150 +8079,16 @@ app.post('/api/mt5/account', async (req, res) => {
           }
         }
 
-        // Pass 3: Reconcile signals placed on MT5 that are no longer open or pending in MT5
-        const currentOrderSigIds = new Set<string>();
-        if (Array.isArray(matchedUser.mt5OpenOrders)) {
-          for (const o of matchedUser.mt5OpenOrders) {
-            if (o?.signalId) currentOrderSigIds.add(String(o.signalId));
-          }
-        }
-
+        // Missing a position from one account snapshot is not proof of closure.
+        // The EA reports confirmed closes through /api/mt5/update and historical deals.
         for (const s of matchedUser.signals) {
-          const isMt5Signal = Boolean(
-            s.accountSource === 'MT5' ||
-            s.mt5Placed ||
-            (s.placedAccounts && matchedAccountId && s.placedAccounts[matchedAccountId]?.platform === 'MT5') ||
-            (s.mt5Ticket && s.mt5Ticket > 0)
-          );
-
-          // If signal was running on MT5, but is NOT in claimed positions and NOT in pending orders:
-          if (isMt5Signal && (s.status === 'RUNNING' || (s.status === 'ACTIVE' && s.isEntryTriggered))) {
-            if (!claimedSignalIds.has(String(s.id)) && !currentOrderSigIds.has(String(s.id))) {
-              s.status = 'CLOSED';
-              s.closedAt = s.closedAt || new Date().toISOString();
-              delete s.liveProfit; // No live floating profit on closed signals
-
-              // Try to find profit from prevPositions
-              const oldP = prevPositions.find((p: any) =>
-                (p && p.signalId && String(p.signalId) === String(s.id)) ||
-                (p && p.symbol && symbolsMatch(s.instrumentId, s.symbol, p.symbol))
-              );
-              const pNum = (oldP && !isNaN(Number(oldP.profit))) ? Number(oldP.profit) : (s.pnl || s.realizedProfit || 0);
-              s.pnl = Math.round(pNum * 100) / 100;
-              s.realizedProfit = s.pnl;
-
-              const hasMilestoneTp = ['TP1', 'TP2', 'TP3'].includes(s.firstHitMilestone || '');
-              const isAlreadyTpOrSl = ['TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT'].includes(s.outcomeStatus) || hasMilestoneTp;
-              if (!isAlreadyTpOrSl) {
-                if (s.isManualClose === true || s.closedManually === true) {
-                  s.outcomeStatus = s.pnl > 0 ? 'MANUAL_PROFIT' : (s.pnl < 0 ? 'MANUAL_LOSS' : 'MANUAL_BE');
-                } else {
-                  s.outcomeStatus = s.pnl > 0 ? 'TP1_HIT' : (s.pnl < 0 ? 'SL_HIT' : 'BREAKEVEN');
-                }
-              } else if (hasMilestoneTp && !['TP1_HIT', 'TP2_HIT', 'TP3_HIT'].includes(s.outcomeStatus)) {
-                s.outcomeStatus = `${s.firstHitMilestone}_HIT`;
-              }
-              didChange = true;
-
-              // Reconcile into Trade Journal
-              const isClosedSigDeleted = (matchedUser.deletedJournalTradeIds || []).some(
-                (dId: string) => dId === s.id || dId === `sig_journal_${s.id}`
-              );
-
-              if (!isClosedSigDeleted) {
-                matchedUser.tradeJournal = matchedUser.tradeJournal || [];
-                const jEntry = matchedUser.tradeJournal.find((j: any) => j.linkedSignalId === s.id || j.id === `sig_journal_${s.id}`);
-                const finalJStatus: 'WIN' | 'LOSS' | 'BREAKEVEN' = s.pnl > 0 ? 'WIN' : (s.pnl < 0 ? 'LOSS' : 'BREAKEVEN');
-                const isExplicitClose = s.isManualClose === true || s.closedManually === true;
-                const finalJLabel = isExplicitClose
-                  ? (s.pnl > 0
-                    ? `Închis manual cu profit: +$${s.pnl.toFixed(2)} ✋`
-                    : s.pnl < 0
-                    ? `Închis manual cu pierdere: -$${Math.abs(s.pnl).toFixed(2)} ✋`
-                    : 'Închis manual la BE ($0.00) ✋')
-                  : (s.outcomeStatus === 'TP3_HIT'
-                    ? `TP3 Max Hit (+$${s.pnl.toFixed(2)}) 💎`
-                    : s.outcomeStatus === 'TP2_HIT'
-                    ? `TP2 Hit (+$${s.pnl.toFixed(2)}) 🚀`
-                    : s.outcomeStatus === 'TP1_HIT'
-                    ? `TP1 Securizat (+$${s.pnl.toFixed(2)}) 🎯`
-                    : s.pnl > 0
-                    ? `Profit Broker (+$${s.pnl.toFixed(2)})`
-                    : s.pnl < 0
-                    ? `Stop Loss (-$${Math.abs(s.pnl).toFixed(2)}) 🛑`
-                    : 'Break-Even ($0.00)');
-
-                const finalJNotes = isExplicitClose
-                  ? `Închis manual direct din MT5 (${accountNumber || matchedUser.mt5AccountNumber || ''}) cu ${s.pnl >= 0 ? 'profit: +$' + s.pnl.toFixed(2) : 'pierdere: -$' + Math.abs(s.pnl).toFixed(2)}`
-                  : `Actualizat prin conexiunea MT5 (${accountNumber || matchedUser.mt5AccountNumber || ''}) | Outcome: ${s.outcomeStatus}`;
-
-                if (jEntry) {
-                  jEntry.pnl = s.pnl;
-                  jEntry.status = finalJStatus;
-                  jEntry.outcomeLabel = finalJLabel;
-                  jEntry.notes = finalJNotes;
-                  if (isExplicitClose) {
-                    jEntry.isManualClose = true;
-                    jEntry.closedManually = true;
-                  }
-                  jEntry.closedAt = s.closedAt;
-                } else {
-                  const isBuy = (s.type || '').toUpperCase().includes('BUY');
-                  const nowIso = new Date().toISOString();
-                  matchedUser.tradeJournal.unshift({
-                    id: `sig_journal_${s.id}`,
-                    date: (s.createdAt || nowIso).split('T')[0],
-                    time: (s.createdAt || nowIso).split('T')[1]?.substring(0, 5) || '12:00',
-                    instrumentId: s.instrumentId,
-                    symbol: s.symbol,
-                    instrumentName: s.instrumentName,
-                    direction: isBuy ? 'BUY' : 'SELL',
-                    executionType: s.executionType || (isBuy ? 'BUY MARKET' : 'SELL MARKET'),
-                    entryPrice: s.entryPrice,
-                    stopLoss: s.stopLoss,
-                    takeProfit: s.targetPrice3 || s.targetPrice2 || s.targetPrice1,
-                    exitPrice: s.exitPrice || s.entryPrice,
-                    rrAchieved: s.pnl > 0 ? 2.0 : (s.pnl < 0 ? -1.0 : 0),
-                    pnl: s.pnl,
-                    status: finalJStatus,
-                    outcomeLabel: finalJLabel,
-                    setup: s.title || 'MT5 Execution',
-                    notes: finalJNotes,
-                    timeframe: s.timeframe,
-                    linkedSignalId: s.id,
-                    isManual: false,
-                    isManualClose: isExplicitClose,
-                    closedManually: isExplicitClose,
-                    generatedAt: s.createdAt,
-                    closedAt: s.closedAt,
-                    createdAt: s.createdAt,
-                  });
-                }
-              }
-            }
-          }
-
-          // Safety: ensure any signal NOT claimed as open MT5 position never has liveProfit attached
-          if (!claimedSignalIds.has(String(s.id))) {
-            if (s.liveProfit !== undefined) {
-              delete s.liveProfit;
-              didChange = true;
-            }
-            if (s.mt5Ticket !== undefined && s.status !== 'RUNNING') {
-              delete s.mt5Ticket;
-              didChange = true;
-            }
-          }
-          if (s.status === 'CLOSED' || s.status === 'CANCELLED') {
-            if (s.liveProfit !== undefined) {
-              delete s.liveProfit;
-              didChange = true;
-            }
+          if ((s.status === 'CLOSED' || s.status === 'CANCELLED') && s.liveProfit !== undefined) {
+            delete s.liveProfit;
+            didChange = true;
           }
         }
       }
     }
-
     if (accountBalance !== undefined && accountBalance !== null && !isNaN(Number(accountBalance))) {
       const bNum = Number(accountBalance);
       if (matchedUser.accountBalance !== bNum) {
@@ -8398,6 +8290,8 @@ app.post('/api/mt5/update', async (req, res) => {
           const hasTpHit = ['TP1', 'TP2', 'TP3'].includes(target.firstHitMilestone || '') || ['TP1_HIT', 'TP2_HIT', 'TP3_HIT'].includes(target.outcomeStatus);
           const isTpOrSlOutcome = ['TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT'].includes(outcomeStatus || target.outcomeStatus) || hasTpHit;
           const isTradeCancel = status === 'CANCELLED' || milestone === 'MANUAL_CANCEL';
+          const isUnfilledPendingCancellation = isTradeCancel && !target.isEntryTriggered &&
+            !String(target.executionType || '').toUpperCase().includes('MARKET');
           const isTradeManualClose = !isTpOrSlOutcome && (
             isManualClose === true || 
             milestone === 'MANUAL_CLOSE' || 
@@ -8413,6 +8307,17 @@ app.post('/api/mt5/update', async (req, res) => {
             target.cancelReasonRo = 'Ordin pending anulat manual direct din MT5 ✋';
             target.closedAt = target.closedAt || new Date().toISOString();
             didChange = true;
+            if (isUnfilledPendingCancellation) {
+              delete target.pnl;
+              delete target.realizedProfit;
+              delete target.liveProfit;
+              delete target.exitPrice;
+              if (Array.isArray(matchedUser.tradeJournal)) {
+                const before = matchedUser.tradeJournal.length;
+                matchedUser.tradeJournal = matchedUser.tradeJournal.filter((j: any) => j?.linkedSignalId !== target.id && j?.id !== `sig_journal_${target.id}`);
+                if (matchedUser.tradeJournal.length !== before) didChange = true;
+              }
+            }
           } else if (isTradeManualClose) {
             target.isManualClose = true;
             target.closedManually = true;
@@ -8446,7 +8351,7 @@ app.post('/api/mt5/update', async (req, res) => {
             didChange = true;
           }
 
-          if (incomingPnl !== undefined && !isNaN(Number(incomingPnl))) {
+          if (!isUnfilledPendingCancellation && incomingPnl !== undefined && !isNaN(Number(incomingPnl))) {
             const roundedPnl = Math.round(Number(incomingPnl) * 100) / 100;
             if (target.status === 'CLOSED' || target.status === 'CANCELLED' || isTradeManualClose || milestone === 'POSITION_CLOSED' || milestone === 'HISTORICAL_SYNC') {
               if (target.pnl !== roundedPnl) {
@@ -8472,7 +8377,10 @@ app.post('/api/mt5/update', async (req, res) => {
           const isMarket = target.executionType && target.executionType.toUpperCase().includes('MARKET');
           const fallbackOutcome = (isMarket || target.isEntryTriggered) ? 'RUNNING' : 'PENDING';
           let effOutcome = outcomeStatus || target.outcomeStatus;
-          if (outcomeStatus === 'SL_HIT' || milestone === 'SL_HIT' || (target.status === 'CLOSED' && target.pnl !== undefined && target.pnl < 0 && !outcomeStatus?.startsWith('TP'))) {
+          if (isUnfilledPendingCancellation) {
+            effOutcome = 'CANCELLED';
+            target.firstHitMilestone = 'CANCELLED';
+          } else if (outcomeStatus === 'SL_HIT' || milestone === 'SL_HIT' || (target.status === 'CLOSED' && target.pnl !== undefined && target.pnl < 0 && !outcomeStatus?.startsWith('TP'))) {
             effOutcome = 'SL_HIT';
           } else if (milestone === 'TP3' || outcomeStatus === 'TP3_HIT' || target.firstHitMilestone === 'TP3') {
             effOutcome = 'TP3_HIT';
@@ -8513,7 +8421,7 @@ app.post('/api/mt5/update', async (req, res) => {
             (dId: string) => dId === target.id || dId === `sig_journal_${target.id}`
           );
 
-          if (!isTargetJDeleted) {
+          if (!isTargetJDeleted && !isUnfilledPendingCancellation) {
             if (!matchedUser.tradeJournal) matchedUser.tradeJournal = [];
             const jEntry = matchedUser.tradeJournal.find(
               (j: any) => j.linkedSignalId === target.id || j.id === `sig_journal_${target.id}`
@@ -8633,6 +8541,15 @@ app.post('/api/mt5/update', async (req, res) => {
                 createdAt: target.createdAt,
               };
               matchedUser.tradeJournal.unshift(newJEntry);
+              didChange = true;
+            }
+          }
+
+          if (isTradeCancel || isTradeManualClose || status === 'CLOSED' || milestone === 'CLOSED_VIA_TERMINAL' || milestone === 'POSITION_CLOSED') {
+            const pendingCloseIds = matchedUser.mt5CloseRequests?.[matchedAccountId];
+            if (Array.isArray(pendingCloseIds) && pendingCloseIds.includes(String(target.id))) {
+              matchedUser.mt5CloseRequests[matchedAccountId] = pendingCloseIds.filter((id: string) => id !== String(target.id));
+              target.closeRequested = false;
               didChange = true;
             }
           }
