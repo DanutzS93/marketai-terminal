@@ -2186,8 +2186,6 @@ void FetchAndExecuteSignals()
                if(posTicket > 0 && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber)
                {
                   string posSym = PositionGetString(POSITION_SYMBOL);
-                  // Strict symbol isolation: EA on this chart only touches positions of its symbol
-                  if(posSym != targetSymbol && posSym != _Symbol && !DoSymbolsMatch(targetSymbol, posSym)) continue;
 
                   ulong posId = (ulong)PositionGetInteger(POSITION_IDENTIFIER);
                   string comment = PositionGetString(POSITION_COMMENT);
@@ -2232,6 +2230,11 @@ void FetchAndExecuteSignals()
                      }
                   }
 
+                  // A cancelled_ids entry is scoped to this user's account and matches the exact
+                  // signal ID. Honor that match even when a broker's futures symbol alias differs
+                  // from the chart symbol; keep symbol isolation for non-matching positions.
+                  if(!shouldClose && posSym != targetSymbol && posSym != _Symbol && !DoSymbolsMatch(targetSymbol, posSym)) continue;
+
                   if(shouldClose)
                   {
                      bool closeRequestAccepted = trade.PositionClose(posTicket);
@@ -2259,8 +2262,6 @@ void FetchAndExecuteSignals()
                if(ticket > 0 && OrderGetInteger(ORDER_MAGIC) == InpMagicNumber)
                {
                   string ordSym = OrderGetString(ORDER_SYMBOL);
-                  // Strict symbol isolation: EA on this chart only deletes orders of its symbol
-                  if(ordSym != targetSymbol && ordSym != _Symbol && !DoSymbolsMatch(targetSymbol, ordSym)) continue;
 
                   string comment = OrderGetString(ORDER_COMMENT);
                   string sigToCheck = ExtractSignalIdFromText(comment);
@@ -2286,6 +2287,9 @@ void FetchAndExecuteSignals()
                         shouldDelete = true;
                      }
                   }
+
+                  // Exact signal ID match also works across broker-specific futures aliases.
+                  if(!shouldDelete && ordSym != targetSymbol && ordSym != _Symbol && !DoSymbolsMatch(targetSymbol, ordSym)) continue;
 
                   if(shouldDelete)
                   {
