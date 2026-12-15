@@ -167,6 +167,8 @@ export interface TradingSignal {
   };
   macroFactors: string[];
   atr?: number;
+  atrSource?: string;
+  atrBarsUsed?: number;
   atrDaily?: number;
   atrMultiplierSL?: number;
   createdAt: string;

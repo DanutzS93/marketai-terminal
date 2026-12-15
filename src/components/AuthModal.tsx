@@ -15,7 +15,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onAuthSuccess,
   lang,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('register');
+  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [inviteCode, setInviteCode] = useState('');
@@ -107,24 +107,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 overflow-y-auto animate-fadeIn">
-      <div className="bg-gradient-to-b from-[#0A1326]/95 to-[#040813]/98 border border-white/15 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden relative glass-specular-top text-slate-100">
-        {/* Ambient neon illumination glow */}
-        <div className="absolute top-0 right-0 w-44 h-44 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none -mr-12 -mt-12" />
-        <div className="absolute bottom-0 left-0 w-40 h-40 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none -ml-10 -mb-10" />
+    <div className="fixed inset-0 z-50 bg-[#070c13]/85 backdrop-blur-xl flex items-center justify-center p-4 overflow-y-auto animate-fadeIn">
+      <div className="bg-gradient-to-b from-[#111b29] to-[#0b121d] border border-white/[0.10] rounded-3xl w-full max-w-md shadow-[0_28px_90px_rgba(0,0,0,0.65)] overflow-hidden relative text-slate-100">
+        <div className="absolute top-0 right-0 w-44 h-44 bg-teal-400/[0.07] rounded-full blur-3xl pointer-events-none -mr-12 -mt-12" />
+        <div className="absolute bottom-0 left-0 w-40 h-40 bg-slate-400/[0.04] rounded-full blur-3xl pointer-events-none -ml-10 -mb-10" />
 
         {/* Top Header Badge */}
-        <div className="bg-gradient-to-r from-indigo-950/60 via-slate-900/40 to-[#0A1326]/80 p-6 border-b border-white/10 relative z-10">
+        <div className="bg-[#111b29]/80 p-6 border-b border-white/[0.08] relative z-10">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-cyan-500 rounded-2xl flex items-center justify-center text-white font-black text-xl italic shadow-lg shadow-cyan-500/20 border border-white/20">
-                Σ
-              </div>
+              <img src="/marketai-symbol.svg" alt="MarketAI" className="w-10 h-10 rounded-xl shadow-md" />
               <div>
                 <h3 className="font-extrabold text-lg text-white tracking-tight flex items-center gap-1.5">
-                  MARKET<span className="text-cyan-400">AI</span>
+                  MARKET<span className="text-[#71d9c8]">AI</span>
                 </h3>
-                <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30 uppercase tracking-wide font-mono">
+                <span className="text-[10px] font-bold text-[#91e4d6] bg-teal-300/[0.08] px-2 py-0.5 rounded border border-teal-200/20 uppercase tracking-wide font-mono">
                   {lang === 'ro' ? 'SISTEM PE BAZĂ DE INVITAȚIE' : 'INVITE ONLY PLATFORM'}
                 </span>
               </div>
@@ -146,22 +143,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </div>
 
         {/* Tab Selection */}
-        <div className="grid grid-cols-2 p-1.5 bg-[#060B18]/70 border-b border-white/10 gap-1 relative z-10">
-          <button
-            onClick={() => {
-              setMode('register');
-              setErrorMsg('');
-            }}
-            className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
-              mode === 'register'
-                ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-cyan-600 text-white shadow-md shadow-indigo-950/50 border border-cyan-400/30'
-                : 'text-slate-400 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>{lang === 'ro' ? 'Înregistrare (Invitație)' : 'Register (Invite)'}</span>
-          </button>
-
+        <div className="grid grid-cols-2 p-1.5 bg-[#0a101a]/80 border-b border-white/[0.08] gap-1 relative z-10">
           <button
             onClick={() => {
               setMode('login');
@@ -169,12 +151,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             }}
             className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
               mode === 'login'
-                ? 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-cyan-600 text-white shadow-md shadow-indigo-950/50 border border-cyan-400/30'
-                : 'text-slate-400 hover:text-white hover:bg-white/5'
+                ? 'bg-[#1a302f] text-[#a2eadc] shadow-sm border border-[#71d9c8]/25'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.04]'
             }`}
           >
             <LogIn className="w-4 h-4" />
-            <span>{lang === 'ro' ? 'Conectare Existenta' : 'Sign In'}</span>
+            <span>{lang === 'ro' ? 'Conectare existentă' : 'Sign in'}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setMode('register');
+              setErrorMsg('');
+            }}
+            className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
+              mode === 'register'
+                ? 'bg-[#1a302f] text-[#a2eadc] shadow-sm border border-[#71d9c8]/25'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.04]'
+            }`}
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>{lang === 'ro' ? 'Înregistrare (invitație)' : 'Register (invite)'}</span>
           </button>
         </div>
 
@@ -197,7 +194,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {/* Username Input */}
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
-              <User className="w-3.5 h-3.5 text-cyan-400" />
+              <User className="w-3.5 h-3.5 text-[#71d9c8]" />
               <span>{lang === 'ro' ? 'Nume Utilizator / Email:' : 'Username / Email:'}</span>
             </label>
             <input
@@ -206,14 +203,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               placeholder={lang === 'ro' ? 'nume_utilizator' : 'username'}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full bg-[#060B18]/90 border border-white/10 rounded-xl py-2.5 px-3.5 text-white font-mono text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/30 transition placeholder:text-slate-600 shadow-inner"
+              className="w-full bg-[#0a101a] border border-white/[0.10] rounded-xl py-2.5 px-3.5 text-white font-mono text-sm focus:outline-none focus:border-[#71d9c8]/60 focus:ring-1 focus:ring-[#71d9c8]/20 transition placeholder:text-slate-600 shadow-inner"
             />
           </div>
 
           {/* Password Input */}
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-cyan-400" />
+              <Lock className="w-3.5 h-3.5 text-[#71d9c8]" />
               <span>{lang === 'ro' ? 'Parolă Cont:' : 'Account Password:'}</span>
             </label>
             <input
@@ -222,14 +219,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-[#060B18]/90 border border-white/10 rounded-xl py-2.5 px-3.5 text-white font-mono text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/30 transition placeholder:text-slate-600 shadow-inner"
+              className="w-full bg-[#0a101a] border border-white/[0.10] rounded-xl py-2.5 px-3.5 text-white font-mono text-sm focus:outline-none focus:border-[#71d9c8]/60 focus:ring-1 focus:ring-[#71d9c8]/20 transition placeholder:text-slate-600 shadow-inner"
             />
           </div>
 
           {/* Invite Code Input (For Register) */}
           {mode === 'register' && (
-            <div className="bg-indigo-950/40 border border-indigo-400/30 p-3.5 rounded-xl space-y-1.5 backdrop-blur-md shadow-inner">
-              <label className="block text-xs font-semibold text-indigo-200 flex items-center gap-1.5">
+            <div className="bg-[#101a27] border border-white/[0.09] p-3.5 rounded-xl space-y-1.5 shadow-inner">
+              <label className="block text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-amber-400" />
                 <span>{lang === 'ro' ? 'Cod de Invitație Acces VIP:' : 'VIP Invitation Code:'}</span>
               </label>
@@ -239,7 +236,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 placeholder={lang === 'ro' ? 'Cod primit de la administrator' : 'Code provided by an administrator'}
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                className="w-full bg-[#040813] border border-amber-400/30 rounded-xl py-2 px-3 text-amber-300 font-mono text-sm uppercase focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition placeholder:text-slate-600 shadow-inner"
+                className="w-full bg-[#0a101a] border border-white/[0.10] rounded-xl py-2 px-3 text-slate-100 font-mono text-sm uppercase focus:outline-none focus:border-[#71d9c8]/60 focus:ring-1 focus:ring-[#71d9c8]/20 transition placeholder:text-slate-600 shadow-inner"
               />
               <p className="text-[10px] text-slate-300 leading-tight">
                 {lang === 'ro'
@@ -253,7 +250,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-600 hover:from-indigo-500 hover:via-blue-500 hover:to-cyan-500 text-white font-bold text-sm transition shadow-lg shadow-cyan-900/30 border border-cyan-400/30 flex items-center justify-center gap-2 disabled:opacity-50 mt-2 cursor-pointer"
+            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#66cbbb] to-[#87dccd] hover:from-[#79d8ca] hover:to-[#9ce7da] text-[#0b1717] font-bold text-sm transition shadow-lg shadow-black/20 border border-[#a5f1e4]/25 flex items-center justify-center gap-2 disabled:opacity-50 mt-2 cursor-pointer"
           >
             {loading ? (
               <span className="animate-pulse">{lang === 'ro' ? 'Procesare...' : 'Processing...'}</span>
