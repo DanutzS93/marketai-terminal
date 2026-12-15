@@ -1471,8 +1471,8 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                 <th className="px-2 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Intrare' : 'Entry'}</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Stop Loss' : 'Stop Loss'}</th>
                 <th className="px-2.5 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Take Profit (1 / 2 / 3)' : 'Take Profit'}</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Stare' : 'Status'}</th>
-                <th className="px-1 py-2.5 text-center whitespace-nowrap">{lang === 'ro' ? 'Scor' : 'Score'}</th>
+                <th className="w-[150px] min-w-[150px] px-2 py-2.5 whitespace-nowrap">{lang === 'ro' ? 'Stare' : 'Status'}</th>
+                <th className="w-[64px] min-w-[64px] px-1 py-2.5 text-center whitespace-nowrap">{lang === 'ro' ? 'Scor' : 'Score'}</th>
                 {/* Rubrică PNL Curent sincronizat din MT5 / NinjaTrader */}
                 <th className="px-2 py-2.5 text-center whitespace-nowrap">
                   <div className="flex flex-col items-center justify-center">
@@ -1577,9 +1577,16 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                         </div>
                       </div>
                     </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
+                    <td className="w-[150px] min-w-[150px] max-w-[150px] px-2 py-2 whitespace-nowrap overflow-hidden">
                       {(() => {
-                        const compactLabel = badge.label
+                        const effectiveOutcome = getEffectiveOutcomeStatus(sig);
+                        const compactLabel = (effectiveOutcome === 'MANUAL_LOSS'
+                          ? (lang === 'ro' ? 'Închis · pierdere' : 'Closed · loss')
+                          : effectiveOutcome === 'MANUAL_PROFIT'
+                          ? (lang === 'ro' ? 'Închis · profit' : 'Closed · profit')
+                          : effectiveOutcome === 'MANUAL_BE' || effectiveOutcome === 'MANUAL_CLOSED'
+                          ? (lang === 'ro' ? 'Închis · BE' : 'Closed · BE')
+                          : badge.label)
                           .replace(' (În Desfășurare)', '')
                           .replace(' (In Progress)', '')
                           .replace(' (Ordin Neactivat)', '')
@@ -1612,9 +1619,9 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                           : (lang === 'ro' ? 'Neactivat' : 'Unfilled');
 
                         return (
-                          <div className="flex flex-col gap-0.5 max-w-[110px]">
+                          <div className="flex w-full min-w-0 flex-col gap-0.5">
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] border whitespace-nowrap inline-block font-mono font-bold text-center ${badge.badgeClass}`}
+                              className={`block max-w-full truncate px-1.5 py-0.5 rounded text-[10px] border whitespace-nowrap font-mono font-bold text-center ${badge.badgeClass}`}
                               title={badge.label}
                             >
                               {compactLabel}
@@ -1631,7 +1638,7 @@ export const TradingSignalsSection: React.FC<TradingSignalsSectionProps> = ({
                         );
                       })()}
                     </td>
-                    <td className="px-1 py-2 text-center text-indigo-300 font-bold whitespace-nowrap text-xs font-mono">
+                    <td className="w-[64px] min-w-[64px] px-1 py-2 text-center text-indigo-300 font-bold whitespace-nowrap text-xs font-mono">
                       {sig.confidencePercent}%
                     </td>
                     {/* Rubrică PNL Curent sincronizat din MT5 / NinjaTrader */}
