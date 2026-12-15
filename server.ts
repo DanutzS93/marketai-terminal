@@ -3888,6 +3888,64 @@ app.get('/api/candles', async (req, res) => {
         ? Number(liveTick.price.toFixed(decimals))
         : fallbackBasePrice;
 
+    // Prefer exchange OHLC history for instruments that are not covered by the CFD route.
+    // The LSE socket is a live tick feed and cannot provide historical candles on its own.
+    const yahooInstrumentBySymbol: Record<string, string> = {
+      'NQ.F': 'NQ=F', 'ES.F': 'ES=F', 'DOW.F': 'YM=F', 'GC.F': 'GC=F',
+      'XAU/USD': 'XAUUSD=X', 'EUR/USD': 'EURUSD=X', 'GBP/USD': 'GBPUSD=X', 'USD/JPY': 'JPY=X',
+    };
+    const yahooInstrument = yahooInstrumentBySymbol[lseSymbol];
+    const yahooCacheKey = `yahoo_${yahooInstrument}_${timeframe}`;
+    const historyNow = Date.now();
+    let historicalCandles = candleCache[yahooCacheKey] && historyNow - candleCache[yahooCacheKey].timestamp < 12000
+      ? candleCache[yahooCacheKey].candles.map((c) => ({ ...c }))
+      : [];
+    if (historicalCandles.length === 0 && yahooInstrument) {
+      try {
+        const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooInstrument)}?interval=${yInterval}&range=${yRange}`;
+        const yahooResponse = await fetch(yahooUrl, { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'Mozilla/5.0' } });
+        if (yahooResponse.ok) {
+          const yahooData: any = await yahooResponse.json();
+          const result = yahooData?.chart?.result?.[0];
+          const quote = result?.indicators?.quote?.[0];
+          const timestamps: number[] = result?.timestamp || [];
+          historicalCandles = timestamps.flatMap((time, index) => {
+            const open = quote?.open?.[index], high = quote?.high?.[index], low = quote?.low?.[index], close = quote?.close?.[index];
+            if (![open, high, low, close].every((n) => typeof n === 'number' && Number.isFinite(n))) return [];
+            return [{ time, open: Number(open.toFixed(decimals)), high: Number(high.toFixed(decimals)), low: Number(low.toFixed(decimals)), close: Number(close.toFixed(decimals)), volume: quote?.volume?.[index] }];
+          });
+          if (timeframe === '4h' && historicalCandles.length > 0) {
+            const buckets = new Map<number, typeof historicalCandles>();
+            for (const candle of historicalCandles) {
+              const bucket = Math.floor(candle.time / 14400) * 14400;
+              if (!buckets.has(bucket)) buckets.set(bucket, []);
+              buckets.get(bucket)!.push(candle);
+            }
+            historicalCandles = [...buckets.entries()].map(([time, bars]) => ({
+              time, open: bars[0].open, high: Math.max(...bars.map((bar) => bar.high)),
+              low: Math.min(...bars.map((bar) => bar.low)), close: bars[bars.length - 1].close,
+              volume: bars.reduce((sum, bar) => sum + (bar.volume || 0), 0) || undefined,
+            }));
+          }
+          historicalCandles.sort((a, b) => a.time - b.time);
+          if (historicalCandles.length > 0) candleCache[yahooCacheKey] = { timestamp: historyNow, candles: historicalCandles.map((c) => ({ ...c })) };
+        }
+      } catch (error) {
+        console.warn(`Yahoo historical candles unavailable for ${yahooInstrument}:`, (error as Error).message);
+      }
+    }
+    if (historicalCandles.length > 0) {
+      const lastBar = historicalCandles[historicalCandles.length - 1];
+      if (currentLivePrice > 0 && Math.abs(currentLivePrice - lastBar.close) / lastBar.close < 0.1) {
+        lastBar.high = Math.max(lastBar.high, currentLivePrice);
+        lastBar.low = Math.min(lastBar.low, currentLivePrice);
+        lastBar.close = currentLivePrice;
+      }
+      return res.json({ symbol: symbolParam, lseSymbol, yahooSymbol: yahooInstrument, timeframe,
+        candlesCount: historicalCandles.length, isSynthetic: false, source: 'Yahoo Finance OHLC',
+        currentLivePrice, candles: historicalCandles });
+    }
+
     const storeKey = `${lseSymbol}_${timeframe}`;
     const nowSec = Math.floor(Date.now() / 1000);
     const currentBarTime = Math.floor(nowSec / stepSeconds) * stepSeconds;

@@ -22,6 +22,8 @@ import {
   ArrowDown,
   ArrowUp,
   Monitor,
+  Plus,
+  Minus,
 } from 'lucide-react';
 import {
   createChart,
@@ -804,6 +806,15 @@ export const TradingViewSignalChartModal: React.FC<TradingViewSignalChartModalPr
     }
   };
 
+  const handleZoom = (factor: number) => {
+    const timeScale = chartInstanceRef.current?.timeScale();
+    const range = timeScale?.getVisibleLogicalRange();
+    if (!timeScale || !range) return;
+    const center = (range.from + range.to) / 2;
+    const halfRange = ((range.to - range.from) / 2) * factor;
+    timeScale.setVisibleLogicalRange({ from: center - halfRange, to: center + halfRange });
+  };
+
   const getPriceFlashClass = () => {
     if (!livePrice || !livePricePrev) return 'text-slate-100';
     if (livePrice > livePricePrev) return 'text-emerald-400 font-bold';
@@ -1035,6 +1046,22 @@ export const TradingViewSignalChartModal: React.FC<TradingViewSignalChartModalPr
 
               {/* Reset Zoom */}
               <button
+                onClick={() => handleZoom(0.75)}
+                className="p-1 rounded-md text-slate-400 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-800 transition cursor-pointer"
+                title={lang === 'ro' ? 'Mărește graficul' : 'Zoom in'}
+                aria-label={lang === 'ro' ? 'Mărește graficul' : 'Zoom in'}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => handleZoom(1.33)}
+                className="p-1 rounded-md text-slate-400 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-800 transition cursor-pointer"
+                title={lang === 'ro' ? 'Micșorează graficul' : 'Zoom out'}
+                aria-label={lang === 'ro' ? 'Micșorează graficul' : 'Zoom out'}
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
                 onClick={handleResetZoom}
                 className="p-1 rounded-md text-slate-400 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-800 transition cursor-pointer"
                 title={lang === 'ro' ? 'Re-centrează graficul' : 'Reset chart zoom'}
@@ -1106,6 +1133,7 @@ export const TradingViewSignalChartModal: React.FC<TradingViewSignalChartModalPr
             {/* Interactive Lightweight Candlestick Chart Container (SMC) */}
             <div
               ref={chartContainerRef}
+              onWheel={(event) => event.stopPropagation()}
               className={`w-full flex-1 min-h-[300px] h-full ${chartMode === 'smc' ? 'block' : 'hidden'}`}
             />
 
