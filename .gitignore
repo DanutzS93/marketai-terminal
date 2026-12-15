@@ -11,6 +11,7 @@ coverage/
 users_cloud_db.json
 invite_codes_db.json
 *_db.json
+*_db.json.bak
 .env*
 !.env.example
 

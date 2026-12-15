@@ -80,7 +80,7 @@ export const Header: React.FC<HeaderProps> = ({
   inviteCopied = false,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const isAdmin = user?.role === 'admin' || user?.username.toLowerCase() === 'admin';
+  const isAdmin = user?.role === 'admin';
   const userTier: SubscriptionTier = user?.subscriptionTier || 'diamond';
   const tierConfig = TIER_CONFIGS[userTier] || TIER_CONFIGS.diamond;
   const hasEaAccess = canAccessEaExecution(userTier, isAdmin);

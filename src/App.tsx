@@ -818,7 +818,7 @@ export default function App() {
   };
 
   const handleCopyInviteLink = () => {
-    const inviteUrl = `${window.location.origin}?invite=TRADING2026`;
+    const inviteUrl = `${window.location.origin}/`;
     navigator.clipboard.writeText(inviteUrl);
     setInviteCopied(true);
     setTimeout(() => setInviteCopied(false), 2500);
@@ -2064,17 +2064,13 @@ export default function App() {
     async (force = false, isUserInitiated = false) => {
       if (isUserInitiated) setIsRefreshing(true);
       try {
-        const defaultLse = (import.meta as any).env?.VITE_LSE_API_KEY || '';
-        const defaultTwelveData = (import.meta as any).env?.VITE_TWELVE_DATA_API_KEY || '';
-        const queryParams = new URLSearchParams({
-          lseKey: apiKeys.lseKey || defaultLse,
-          twelveDataKey: apiKeys.twelveDataKey || defaultTwelveData,
-        });
+        const queryParams = new URLSearchParams();
         if (force) {
           queryParams.append('force', 'true');
         }
 
-        const res = await fetch(`/api/market-data?${queryParams.toString()}`);
+        const query = queryParams.toString();
+        const res = await fetch(query ? `/api/market-data?${query}` : '/api/market-data');
         const data = await res.json();
         if (data.quotes) {
           setQuotes(data.quotes);
@@ -2116,13 +2112,7 @@ export default function App() {
     const startSseFallback = () => {
       if (eventSource || isDisposed || wsConnected) return;
       try {
-        const defaultLse = (import.meta as any).env?.VITE_LSE_API_KEY || '';
-        const defaultTwelveData = (import.meta as any).env?.VITE_TWELVE_DATA_API_KEY || '';
-        const queryParams = new URLSearchParams({
-          lseKey: apiKeys.lseKey || defaultLse,
-          twelveDataKey: apiKeys.twelveDataKey || defaultTwelveData,
-        });
-        eventSource = new EventSource(`/api/market-stream?${queryParams.toString()}`);
+        eventSource = new EventSource('/api/market-stream');
 
         eventSource.onmessage = (event) => {
           try {
@@ -2315,7 +2305,7 @@ export default function App() {
       return;
     }
 
-    const isAdmin = user?.role === 'admin' || user?.username?.toLowerCase() === 'admin';
+    const isAdmin = user?.role === 'admin';
     if (!isAdmin && (!apiKeys.geminiApiKey || !apiKeys.geminiApiKey.trim())) {
       setIsKeysModalOpen(true);
       alert(
@@ -2376,7 +2366,7 @@ export default function App() {
       return null;
     }
 
-    const isAdmin = user?.role === 'admin' || user?.username?.toLowerCase() === 'admin';
+    const isAdmin = user?.role === 'admin';
     if (!isAdmin && (!apiKeys.geminiApiKey || !apiKeys.geminiApiKey.trim())) {
       setIsKeysModalOpen(true);
       alert(
@@ -2450,7 +2440,7 @@ export default function App() {
         onOpenCalcModal={() => setIsCalcModalOpen(true)}
         onOpenMt5Modal={() => {
           const userTier = user?.subscriptionTier || 'diamond';
-          const isAdmin = user?.role === 'admin' || user?.username?.toLowerCase() === 'admin';
+          const isAdmin = user?.role === 'admin';
           if (!canAccessEaExecution(userTier, isAdmin)) {
             setActiveTab('risk');
           } else {
@@ -2459,7 +2449,7 @@ export default function App() {
         }}
         onOpenNinjaTraderModal={() => {
           const userTier = user?.subscriptionTier || 'diamond';
-          const isAdmin = user?.role === 'admin' || user?.username?.toLowerCase() === 'admin';
+          const isAdmin = user?.role === 'admin';
           if (!canAccessEaExecution(userTier, isAdmin)) {
             setActiveTab('risk');
           } else {
@@ -2512,7 +2502,7 @@ export default function App() {
         {isTabLocked(
           activeTab,
           user?.subscriptionTier || 'diamond',
-          user?.role === 'admin' || user?.username?.toLowerCase() === 'admin'
+          user?.role === 'admin'
         ) ? (
           <LockedFeatureCard
             tab={activeTab}
@@ -2733,7 +2723,7 @@ export default function App() {
           isMt5ModalOpen &&
           canAccessEaExecution(
             user?.subscriptionTier || 'diamond',
-            user?.role === 'admin' || user?.username?.toLowerCase() === 'admin'
+            user?.role === 'admin'
           )
         }
         onClose={() => setIsMt5ModalOpen(false)}
@@ -2748,7 +2738,7 @@ export default function App() {
           isNinjaTraderModalOpen &&
           canAccessEaExecution(
             user?.subscriptionTier || 'diamond',
-            user?.role === 'admin' || user?.username?.toLowerCase() === 'admin'
+            user?.role === 'admin'
           )
         }
         onClose={() => setIsNinjaTraderModalOpen(false)}

@@ -32,9 +32,10 @@ export const ApiKeysModal: React.FC<ApiKeysModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const isAdmin = user?.role === 'admin' || user?.username.toLowerCase() === 'admin';
-  const defaultLse = (import.meta as any).env?.VITE_LSE_API_KEY || '';
-  const defaultTwelveData = (import.meta as any).env?.VITE_TWELVE_DATA_API_KEY || 'a3f771a8bef24d059d345a9bbdaec2f5';
+  const isAdmin = user?.role === 'admin';
+  // Provider keys stay user supplied and are never compiled into the browser bundle.
+  const defaultLse = '';
+  const defaultTwelveData = '';
   const [geminiApiKey, setGeminiApiKey] = useState(apiKeys.geminiApiKey || '');
   const [lseKey, setLseKey] = useState(apiKeys.lseKey || defaultLse);
   const [twelveDataKey, setTwelveDataKey] = useState(apiKeys.twelveDataKey || defaultTwelveData);
@@ -105,10 +106,12 @@ export const ApiKeysModal: React.FC<ApiKeysModalProps> = ({
     setLseTestResult(null);
 
     try {
+      const token = user?.token || localStorage.getItem('market_ai_auth_token') || '';
       const res = await fetch('/api/test-lse-key', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           apiKey: lseKey.trim(),
@@ -147,9 +150,13 @@ export const ApiKeysModal: React.FC<ApiKeysModalProps> = ({
     setTwelveDataTestResult(null);
 
     try {
+      const token = user?.token || localStorage.getItem('market_ai_auth_token') || '';
       const res = await fetch('/api/test-twelvedata-key', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           apiKey: twelveDataKey.trim(),
           lang,

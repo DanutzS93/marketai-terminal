@@ -432,15 +432,19 @@ export async function initUsersDbCache(): Promise<void> {
       }
     }
 
-    // 3. Ensure default admin user exists and has passwordHash set
-    let adminUser = Object.values(mergedUsers).find(
-      (u) => u.role === 'admin' || u.username.toLowerCase() === 'admin'
-    );
+    // Only the canonical seeded admin identity is trusted. Older versions
+    // granted admin by username, so demote any other such records on load.
+    const adminId = 'usr_admin_001';
+    for (const user of Object.values(mergedUsers)) {
+      if (user.id !== adminId && (user.role === 'admin' || user.username.toLowerCase() === 'admin')) {
+        user.role = 'user';
+      }
+    }
+    let adminUser = mergedUsers[adminId];
     if (!adminUser) {
-      const adminId = 'usr_admin_001';
       const initialAdminPass = process.env.ADMIN_INITIAL_PASSWORD || crypto.randomBytes(12).toString('hex');
       if (!process.env.ADMIN_INITIAL_PASSWORD) {
-        console.log(`🔑 [SECURITY] Initial admin password generated: ${initialAdminPass} (Set ADMIN_INITIAL_PASSWORD env var to customize)`);
+        console.warn('⚠️ Admin account initialized with a random password. Set ADMIN_INITIAL_PASSWORD before first startup to choose it.');
       }
       adminUser = {
         id: adminId,
@@ -462,9 +466,11 @@ export async function initUsersDbCache(): Promise<void> {
       const initialAdminPass = process.env.ADMIN_INITIAL_PASSWORD || crypto.randomBytes(12).toString('hex');
       adminUser.passwordHash = hashPassword(initialAdminPass);
       if (!process.env.ADMIN_INITIAL_PASSWORD) {
-        console.log(`🔑 [SECURITY] Initial admin password generated: ${initialAdminPass}`);
+        console.warn('⚠️ Admin account received a random password because ADMIN_INITIAL_PASSWORD is not configured.');
       }
     }
+    adminUser.role = 'admin';
+    adminUser.username = 'admin';
 
     usersCache = mergedUsers;
     writeLocalUsersFile(mergedUsers);
@@ -487,17 +493,9 @@ export async function initUsersDbCache(): Promise<void> {
       }
     }
 
-    const defaultCodes: Record<string, StoredInviteCode> = {
-      TRADING2026: { code: 'TRADING2026', createdByName: 'Admin', createdAt: new Date().toISOString(), usesCount: 0, note: 'Cod Implicat Public VIP' },
-      VIP2026: { code: 'VIP2026', createdByName: 'Admin', createdAt: new Date().toISOString(), usesCount: 0, note: 'Cod VIP Oferta Speciala' },
-      GOLD2026: { code: 'GOLD2026', createdByName: 'Admin', createdAt: new Date().toISOString(), usesCount: 0, note: 'Cod Membri Gold' },
-      ADMIN2026: { code: 'ADMIN2026', createdByName: 'System', createdAt: new Date().toISOString(), usesCount: 0, note: 'Cod Admin Acces Sistem' },
-    };
-
-    for (const [codeKey, codeObj] of Object.entries(defaultCodes)) {
-      if (!mergedCodes[codeKey]) {
-        mergedCodes[codeKey] = codeObj;
-      }
+    // Revoke legacy shared codes that were previously seeded as permanent and public.
+    for (const legacyCode of ['TRADING2026', 'VIP2026', 'GOLD2026', 'ADMIN2026', 'INVITE2026', 'MARKETAI', 'PRO2026', 'DANUTZ2026', 'MASTER2026']) {
+      if (mergedCodes[legacyCode]) mergedCodes[legacyCode].isActive = false;
     }
 
     inviteCodesCache = mergedCodes;

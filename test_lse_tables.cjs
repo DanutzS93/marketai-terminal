@@ -1,7 +1,8 @@
 const https = require('https');
 
-const anonKey = '71f880e1d2ef471664f3b6c04c6dc1e618f94e51f68c87522bc6dcbc0ca173a5';
-const userKey = 'lse_live_9d965aeeefa18fa9c7225990bf4e4f4c';
+const anonKey = process.env.SUPABASE_ANON_KEY;
+const userKey = process.env.LSE_API_KEY;
+if (!anonKey || !userKey) throw new Error('Set SUPABASE_ANON_KEY and LSE_API_KEY before running this helper.');
 
 async function fetchTable(table, key) {
   return new Promise((resolve) => {

@@ -1,6 +1,7 @@
 const https = require('https');
 
-const apiKey = 'lse_live_9d965aeeefa18fa9c7225990bf4e4f4c';
+const apiKey = process.env.LSE_API_KEY;
+if (!apiKey) throw new Error('Set LSE_API_KEY in the environment before running this helper.');
 
 async function fetchJson(url, headers = {}) {
   return new Promise((resolve) => {

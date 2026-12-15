@@ -4,6 +4,10 @@ dist
 .backups
 .restore_points
 *.log
-.env.local
+.env*
+!.env.example
+*_db.json
+*_db.json.bak
+*.zip
 scratch
 .system_generated

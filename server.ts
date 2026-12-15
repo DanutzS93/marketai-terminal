@@ -36,6 +36,10 @@ import { getDailyMacroBriefingWithCache } from './src/utils/dailyMacroBriefingSe
 dotenv.config();
 
 const app = express();
+// The app is deployed behind one reverse proxy in production. Keep this explicit
+// so req.ip is derived from the proxy chain, not a caller-controlled header.
+const configuredProxyHops = Number.parseInt(process.env.TRUST_PROXY_HOPS || '1', 10);
+app.set('trust proxy', Number.isInteger(configuredProxyHops) && configuredProxyHops >= 0 ? configuredProxyHops : 1);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 8000;
 
 // Global signals and cancellation tracking for bridge endpoints
@@ -130,8 +134,8 @@ app.use(compression({
   }
 }));
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '10mb', extended: false }));
 
 // Handle premature client disconnection / body abort gracefully (common when MT5 charts reload)
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -176,20 +180,6 @@ async function saveInviteCodesDb(codes: Record<string, StoredInviteCode>, modifi
   }
 }
 
-// Allowed invitation codes
-const VALID_INVITE_CODES = [
-  'TRADING2026',
-  'VIP2026',
-  'GOLD2026',
-  'AISTUDIO',
-  'INVITE2026',
-  'MARKETAI',
-  'PRO2026',
-  'DANUTZ2026',
-  'ADMIN2026',
-  'MASTER2026',
-];
-
 function isInviteCodeValid(code?: string): boolean {
   if (!code) return false;
   const clean = code.trim().toUpperCase();
@@ -204,10 +194,6 @@ function isInviteCodeValid(code?: string): boolean {
       const expiresTime = createdTime + item.validityDays * 24 * 60 * 60 * 1000;
       if (Date.now() > expiresTime) return false;
     }
-    return true;
-  }
-  if (VALID_INVITE_CODES.includes(clean)) return true;
-  if (clean.startsWith('TRADING') || clean.startsWith('VIP') || clean.startsWith('INVITE') || clean.startsWith('GOLD') || clean.startsWith('ADMIN') || clean.startsWith('PRO')) {
     return true;
   }
   return false;
@@ -226,7 +212,7 @@ function getDaysLeft(expiresAtIso?: string, role?: string): number {
 function ensureUserMt5ApiKey(user: StoredUser): string {
   if (!user.apiKeys) user.apiKeys = {};
   const currentKey = user.apiKeys.mt5ApiKey || user.mt5ApiKey;
-  const isAdmin = user.id === 'usr_admin_001' || user.username?.toLowerCase() === 'admin' || user.role === 'admin';
+  const isAdmin = user.id === 'usr_admin_001' || user.role === 'admin';
   if (isAdmin) {
     const adminKey = process.env.ADMIN_MT5_API_KEY || currentKey || `mt5_live_admin_${crypto.randomBytes(8).toString('hex')}`;
     user.apiKeys.mt5ApiKey = adminKey;
@@ -525,7 +511,7 @@ function formatUserForClient(u: StoredUser) {
     username: u.username,
     createdAt: u.createdAt,
     inviteCodeUsed: u.inviteCodeUsed,
-    role: u.role || (u.username.toLowerCase() === 'admin' ? 'admin' : 'user'),
+    role: u.role || 'user',
     status: u.status || 'active',
     subscriptionTier: u.subscriptionTier || 'diamond',
     subscriptionExpiresAt: u.subscriptionExpiresAt || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
@@ -596,10 +582,25 @@ function formatUserForClient(u: StoredUser) {
   };
 }
 
+function formatAdminUserForClient(u: StoredUser) {
+  const formatted = formatUserForClient(u) as any;
+  // CRM listings do not need reusable integration or provider credentials.
+  formatted.mt5ApiKey = undefined;
+  formatted.ninjaTraderApiKey = undefined;
+  formatted.apiKeys = Object.fromEntries(
+    Object.keys(formatted.apiKeys || {}).map((key) => [key, ''])
+  );
+  formatted.bridgeAccounts = (formatted.bridgeAccounts || []).map((account: any) => ({
+    ...account,
+    apiKey: '',
+  }));
+  return formatted;
+}
+
 // Active subscription verification helper
 function isSubscriptionActive(u: StoredUser): boolean {
   if (!u) return false;
-  if (u.role === 'admin' || u.username?.toLowerCase() === 'admin') return true;
+  if (u.role === 'admin') return true;
   if (u.status === 'blocked') return false;
   if (!u.subscriptionExpiresAt) return true;
   return new Date(u.subscriptionExpiresAt).getTime() > Date.now();
@@ -626,6 +627,7 @@ function recordFailedLogin(key: string) {
     existing.lockedUntil = now + 15 * 60 * 1000;
   }
   loginAttemptsMap.set(key, existing);
+  pruneMapIfLarge(loginAttemptsMap, 5000);
 }
 
 function checkLoginRateLimit(key: string): { limited: boolean; remainingSeconds?: number } {
@@ -639,12 +641,26 @@ function checkLoginRateLimit(key: string): { limited: boolean; remainingSeconds?
   return { limited: false };
 }
 
+// Enforce account status consistently for browser-facing user APIs.
+app.use('/api/user', (req, res, next) => {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '').trim();
+  if (!token) return next(); // Individual routes return their standard 401 response.
+  const user = findUserByAuthToken(token, loadUsersDb());
+  if (!user) return res.status(401).json({ error: 'Sesiune nevalidă.' });
+  if (user.status === 'blocked') return res.status(403).json({ error: 'Accesul tău a fost blocat de administrator.' });
+  if (!isSubscriptionActive(user)) return res.status(403).json({ error: 'Abonamentul tău a expirat.', isExpired: true });
+  next();
+});
+
 function clearFailedLogin(key: string) {
   loginAttemptsMap.delete(key);
 }
 
 // Authentication API Routes
 app.post('/api/auth/register', async (req, res) => {
+  if (!checkAiRateLimit(`register_${req.ip}`, 5, 60000)) {
+    return res.status(429).json({ error: 'Prea multe încercări de înregistrare. Încercați din nou într-un minut.' });
+  }
   const { username, password, inviteCode } = req.body;
   if (!username || !password) {
     return res.status(400).json({ error: 'Numele de utilizator și parola sunt obligatorii.' });
@@ -657,7 +673,7 @@ app.post('/api/auth/register', async (req, res) => {
 
   if (!isInviteCodeValid(inviteCode)) {
     return res.status(400).json({
-      error: 'Codul de invitație este nevalid! Solicitați un cod valid de la persoana care v-a trimis link-ul (ex: TRADING2026).',
+      error: 'Cod de invitație nevalid sau inactiv. Solicitați administratorului un cod activ.',
     });
   }
 
@@ -670,10 +686,7 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   const cleanCode = inviteCode.trim().toUpperCase();
-  const isUserAdmin = lowerUser === 'admin';
-  const expiresAt = isUserAdmin
-    ? '2099-12-31T23:59:59.000Z'
-    : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
   const userId = `usr_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
   const token = `tok_${crypto.randomBytes(32).toString('hex')}`;
@@ -685,7 +698,8 @@ app.post('/api/auth/register', async (req, res) => {
     createdAt: new Date().toISOString(),
     token: token,
     tokens: [token],
-    role: isUserAdmin ? 'admin' : 'user',
+    // Administrator privileges are granted only through an authenticated admin action.
+    role: 'user',
     status: 'active',
     subscriptionExpiresAt: expiresAt,
     signals: [],
@@ -725,7 +739,7 @@ app.post('/api/auth/login', async (req, res) => {
   const passTrimmed = String(password).trim();
 
   // Brute-force rate limiting check on client IP and target username
-  const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || req.socket.remoteAddress || 'unknown';
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
   const ipKey = `ip_${clientIp}`;
   const userKey = `user_${lowerUser}`;
   const ipLimit = checkLoginRateLimit(ipKey);
@@ -1378,7 +1392,7 @@ function verifyAdminToken(req: express.Request): StoredUser | null {
 
   const users = loadUsersDb();
   const user = findUserByAuthToken(token, users);
-  if (user && (user.role === 'admin' || user.username.toLowerCase() === 'admin')) {
+  if (user && user.role === 'admin') {
     return user;
   }
   return null;
@@ -1390,7 +1404,7 @@ app.get('/api/admin/users', (req, res) => {
   if (!admin) return res.status(403).json({ error: 'Acces interzis! Necesită drepturi de administrator.' });
 
   const users = loadUsersDb();
-  const formattedUsers = Object.values(users).map(formatUserForClient);
+  const formattedUsers = Object.values(users).map(formatAdminUserForClient);
   return res.json({ users: formattedUsers });
 });
 
@@ -1493,7 +1507,7 @@ app.post('/api/admin/users/create', async (req, res) => {
   const lowerUser = username.trim().toLowerCase();
 
   let targetUser = Object.values(users).find((u) => u.username.toLowerCase() === lowerUser);
-  const passHash = Buffer.from(password).toString('base64');
+  const passHash = hashPassword(String(password).trim());
   const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
 
   if (targetUser) {
@@ -1502,17 +1516,18 @@ app.post('/api/admin/users/create', async (req, res) => {
     targetUser.status = 'active';
     targetUser.subscriptionExpiresAt = expiresAt;
     targetUser.subscriptionTier = tier;
-    targetUser.token = `tok_${targetUser.id}_${Date.now()}`;
+    targetUser.token = `tok_${crypto.randomBytes(32).toString('hex')}`;
+    targetUser.tokens = [targetUser.token];
     await saveUsersDb(users, targetUser.id);
     return res.json({
       success: true,
       message: `Contul utilizatorului ${targetUser.username} a fost restabilit cu succes!`,
-      user: formatUserForClient(targetUser),
+      user: formatAdminUserForClient(targetUser),
     });
   } else {
     // Create new user
     const userId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const token = `tok_${userId}_${Date.now()}`;
+    const token = `tok_${crypto.randomBytes(32).toString('hex')}`;
     const newUser: StoredUser = {
       id: userId,
       username: username.trim(),
@@ -1520,7 +1535,7 @@ app.post('/api/admin/users/create', async (req, res) => {
       inviteCodeUsed: inviteCode.trim().toUpperCase(),
       createdAt: new Date().toISOString(),
       token: token,
-      role: lowerUser === 'admin' ? 'admin' : 'user',
+      role: 'user',
       status: 'active',
       subscriptionTier: tier,
       subscriptionExpiresAt: expiresAt,
@@ -1534,7 +1549,7 @@ app.post('/api/admin/users/create', async (req, res) => {
     return res.json({
       success: true,
       message: `Contul utilizatorului ${newUser.username} a fost creat și salvat în baza de date!`,
-      user: formatUserForClient(newUser),
+      user: formatAdminUserForClient(newUser),
     });
   }
 });
@@ -1560,7 +1575,7 @@ app.post('/api/admin/users/:userId/extend-subscription', async (req, res) => {
 
   return res.json({
     success: true,
-    user: formatUserForClient(targetUser),
+    user: formatAdminUserForClient(targetUser),
   });
 });
 
@@ -1573,7 +1588,7 @@ app.post('/api/admin/users/:userId/toggle-status', async (req, res) => {
   const targetUser = users[userId];
   if (!targetUser) return res.status(404).json({ error: 'Utilizatorul nu a fost găsit.' });
 
-  if (targetUser.role === 'admin' || targetUser.username.toLowerCase() === 'admin') {
+  if (targetUser.role === 'admin') {
     return res.status(400).json({ error: 'Nu puteți bloca un cont de administrator.' });
   }
 
@@ -1582,7 +1597,7 @@ app.post('/api/admin/users/:userId/toggle-status', async (req, res) => {
 
   return res.json({
     success: true,
-    user: formatUserForClient(targetUser),
+    user: formatAdminUserForClient(targetUser),
   });
 });
 
@@ -1606,7 +1621,7 @@ app.post('/api/admin/users/:userId/set-tier', async (req, res) => {
   return res.json({
     success: true,
     message: `Pachetul pentru ${targetUser.username} a fost actualizat la ${tier.toUpperCase()}.`,
-    user: formatUserForClient(targetUser),
+    user: formatAdminUserForClient(targetUser),
   });
 });
 
@@ -1674,7 +1689,7 @@ app.delete('/api/admin/users/:userId', async (req, res) => {
   const targetUser = users[userId];
   if (!targetUser) return res.status(404).json({ error: 'Utilizatorul nu a fost găsit.' });
 
-  if (targetUser.role === 'admin' || targetUser.username.toLowerCase() === 'admin') {
+  if (targetUser.role === 'admin') {
     return res.status(400).json({ error: 'Nu puteți șterge un cont de administrator.' });
   }
 
@@ -1717,6 +1732,7 @@ function checkAiRateLimit(key: string, maxRequests = 30, windowMs = 60000): bool
   }
   record.count += 1;
   aiRateLimitMap.set(key, record);
+  pruneMapIfLarge(aiRateLimitMap, 5000);
   return record.count <= maxRequests;
 }
 
@@ -1783,8 +1799,19 @@ function getGeminiClient(req?: express.Request) {
   return null;
 }
 
+app.use('/api/test-', (req, res, next) => {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '').trim();
+  const user = token ? findUserByAuthToken(token, loadUsersDb()) : null;
+  if (!user) return res.status(401).json({ success: false, error: 'Autentificare necesară.' });
+  if (user.status === 'blocked' || !isSubscriptionActive(user)) {
+    return res.status(403).json({ success: false, error: 'Contul sau abonamentul nu este activ.' });
+  }
+  next();
+});
+
 // API Route: Test Gemini API Key connectivity
 app.post('/api/test-gemini-key', async (req, res) => {
+  if (!checkAiRateLimit(`keytest_${req.ip}`, 5, 60000)) return res.status(429).json({ success: false, error: 'Prea multe teste API. Încercați din nou într-un minut.' });
   const { apiKey, lang = 'ro' } = req.body || {};
   const isEn = lang === 'en';
   try {
@@ -1862,9 +1889,11 @@ app.post('/api/test-gemini-key', async (req, res) => {
 
 // API Route: Test London Strategic Edge API Key connectivity & usage limits
 app.post('/api/test-lse-key', async (req, res) => {
+  if (!checkAiRateLimit(`keytest_${req.ip}`, 5, 60000)) return res.status(429).json({ success: false, error: 'Prea multe teste API. Încercați din nou într-un minut.' });
   const { apiKey, lang = 'ro' } = req.body || {};
   const isEn = lang === 'en';
-  const keyToTest = (apiKey && apiKey.trim()) || DEFAULT_LSE_KEY;
+  const keyToTest = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (!keyToTest) return res.status(400).json({ success: false, error: isEn ? 'Enter an LSE API key.' : 'Introduceți o cheie API LSE.' });
 
   try {
     const response = await fetch('https://api.londonstrategicedge.com/vault/usage', {
@@ -1876,10 +1905,6 @@ app.post('/api/test-lse-key', async (req, res) => {
       const capGb = usageData.bytes_cap_month ? (usageData.bytes_cap_month / (1024 * 1024 * 1024)).toFixed(0) : '50';
       const usedMb = usageData.bytes_used_month ? (usageData.bytes_used_month / (1024 * 1024)).toFixed(1) : '0';
       const callsPerMin = usageData.calls_per_minute || 200;
-
-      // Trigger a live reconnect/refresh with this key
-      initLseWebSocket(keyToTest);
-      fetchLondonStrategicEdgeData(keyToTest, true).catch(() => {});
 
       return res.json({
         success: true,
@@ -1908,9 +1933,10 @@ app.post('/api/test-lse-key', async (req, res) => {
 
 // API Route: Test Twelve Data API Key connectivity & subscription tier
 app.post('/api/test-twelvedata-key', async (req, res) => {
+  if (!checkAiRateLimit(`keytest_${req.ip}`, 5, 60000)) return res.status(429).json({ success: false, error: 'Prea multe teste API. Încercați din nou într-un minut.' });
   const { apiKey, lang = 'ro' } = req.body || {};
   const isEn = lang === 'en';
-  const keyToTest = (apiKey && apiKey.trim()) || process.env.TWELVE_DATA_API_KEY || 'a3f771a8bef24d059d345a9bbdaec2f5';
+  const keyToTest = typeof apiKey === 'string' ? apiKey.trim() : '';
 
   if (!keyToTest) {
     return res.status(400).json({
@@ -2528,8 +2554,8 @@ let lastLseResult: {
   usdjpy?: any;
   error?: string;
 } | null = null;
-const DEFAULT_LSE_KEY = process.env.LSE_API_KEY || process.env.DEFAULT_LSE_KEY || 'lse_live_9d965aeeefa18fa9c7225990bf4e4f4c';
-const DEFAULT_TWELVE_DATA_KEY = process.env.TWELVE_DATA_API_KEY || 'a3f771a8bef24d059d345a9bbdaec2f5';
+const DEFAULT_LSE_KEY = process.env.LSE_API_KEY || process.env.DEFAULT_LSE_KEY || '';
+const DEFAULT_TWELVE_DATA_KEY = process.env.TWELVE_DATA_API_KEY || '';
 
 // Live WebSocket Cache for London Strategic Edge
 let lseWsInstance: any = null;
@@ -2625,6 +2651,7 @@ function getLseTick(aliases: string | string[]) {
 
 function initLseWebSocket(apiKey?: string, force = false) {
   const key = (apiKey && apiKey.trim()) || DEFAULT_LSE_KEY;
+  if (!key) return;
   lseLastActiveKey = key;
 
   if (force) {
@@ -2666,7 +2693,6 @@ function initLseWebSocket(apiKey?: string, force = false) {
 
   try {
     lseWsInstance = new WebSocket('wss://ws.londonstrategicedge.com', {
-      rejectUnauthorized: false,
     });
 
     const safeSend = (payload: object) => {
@@ -2772,9 +2798,6 @@ function initLseWebSocket(apiKey?: string, force = false) {
     console.warn('Could not initialize LSE WebSocket:', e);
   }
 }
-
-// Authentic London Strategic Edge REST API Configuration
-const LSE_REST_ANON_KEY = '71f880e1d2ef471664f3b6c04c6dc1e618f94e51f68c87522bc6dcbc0ca173a5';
 
 // Configuration for the 3 CFD Indices (NASDAQ CFD, SPX500 CFD, US30 CFD)
 // Primary provider: Twelve Data (using user API key)
@@ -2957,7 +2980,7 @@ async function fetchTwelveDataQuote(symbol: string): Promise<{
   changePercent: number;
   timestamp: number;
 } | null> {
-  const token = process.env.TWELVE_DATA_API_KEY || DEFAULT_TWELVE_DATA_KEY;
+  const token = DEFAULT_TWELVE_DATA_KEY;
   if (!token) return null;
   try {
     const url = `https://api.twelvedata.com/quote?symbol=${encodeURIComponent(symbol)}&apikey=${token}`;
@@ -3295,8 +3318,8 @@ function buildLseQuote(cfg: LseInstrumentConfig) {
   return quote;
 }
 
-// Auto-boot WebSocket background listener
-initLseWebSocket(DEFAULT_LSE_KEY);
+// Auto-boot only when a server-side provider key is configured.
+if (DEFAULT_LSE_KEY) initLseWebSocket(DEFAULT_LSE_KEY);
 
 async function fetchLondonStrategicEdgeData(
   lseKey?: string,
@@ -3404,15 +3427,10 @@ async function getRealLiveMarketData(
 // API Route: Get Market Quotes for all CFD, Futures & Forex
 app.get('/api/market-data', async (req, res) => {
   try {
-    const customLseKey = (req.query.lseKey as string) || process.env.LSE_API_KEY;
-    const customTwelveDataKey = (req.query.twelveDataKey as string) || process.env.TWELVE_DATA_API_KEY;
-    if (customTwelveDataKey && customTwelveDataKey.trim()) {
-      process.env.TWELVE_DATA_API_KEY = customTwelveDataKey.trim();
-    }
     const forceRefresh = req.query.force === 'true' || req.query.refresh === 'true';
 
     const { nasdaq, spx500, dow, gold, nq_f, es_f, ym_f, gc_f, eurusd, gbpusd, usdjpy, apiErrors } = await getRealLiveMarketData(
-      customLseKey,
+      DEFAULT_LSE_KEY,
       forceRefresh
     );
 
@@ -3440,6 +3458,7 @@ app.get('/api/market-data', async (req, res) => {
 });
 
 app.get('/api/debug-ticks', (req, res) => {
+  if (!verifyAdminToken(req)) return res.status(403).json({ error: 'Acces interzis.' });
   res.json({
     wsConnected: lseWsIsConnected,
     cooldownRemaining: Math.max(0, Math.round((lseCooldownUntil - Date.now()) / 1000)),
@@ -3454,7 +3473,7 @@ app.get('/api/market-stream', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
 
-  const customLseKey = (req.query.lseKey as string) || process.env.LSE_API_KEY;
+  const customLseKey = DEFAULT_LSE_KEY;
 
   const pushTickData = async () => {
     try {
@@ -3626,7 +3645,7 @@ app.get('/api/candles', async (req, res) => {
       // If not cached, first try Twelve Data /time_series
       if (candles.length === 0) {
         try {
-          const tdKey = process.env.TWELVE_DATA_API_KEY || DEFAULT_TWELVE_DATA_KEY;
+          const tdKey = DEFAULT_TWELVE_DATA_KEY;
           if (tdKey) {
             let tdInterval = '5min';
             if (timeframe === '1m') tdInterval = '1min';
@@ -6063,7 +6082,7 @@ app.post('/api/generate-ai-signal', async (req, res) => {
     }
 
     // 2. AI Request Rate Limiting (max 15 requests/min)
-    const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || req.socket.remoteAddress || 'unknown';
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     const rateLimitKey = requestingUser ? `usr_${requestingUser.id}` : `ip_${clientIp}`;
     if (!checkAiRateLimit(rateLimitKey)) {
       return res.status(429).json({
@@ -6124,7 +6143,7 @@ app.post('/api/generate-ai-signal', async (req, res) => {
       if (token) {
         const users = loadUsersDb();
         const user = findUserByAuthToken(token, users);
-        isAdmin = user?.role === 'admin' || user?.username?.toLowerCase() === 'admin';
+        isAdmin = user?.role === 'admin';
       }
 
       if (isAdmin) {
@@ -6426,7 +6445,7 @@ app.post('/api/generate-custom-rule-signal', async (req, res) => {
     }
 
     // 2. AI Request Rate Limiting (max 15 requests/min)
-    const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || req.socket.remoteAddress || 'unknown';
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     const rateLimitKey = requestingUser ? `usr_${requestingUser.id}` : `ip_${clientIp}`;
     if (!checkAiRateLimit(rateLimitKey)) {
       return res.status(429).json({

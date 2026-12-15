@@ -93,7 +93,7 @@ export function updateMt5Ea(): void {
         const dbPath = path.join(process.cwd(), 'users_cloud_db.json');
         if (fs.existsSync(dbPath)) {
           const dbData = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
-          const admin = Object.values(dbData).find((u: any) => u.role === 'admin' || u.username === 'admin') as any;
+          const admin = Object.values(dbData).find((u: any) => u.id === 'usr_admin_001' && u.role === 'admin') as any;
           if (admin?.mt5ApiKey) apiKey = admin.mt5ApiKey;
         }
       } catch (_) {}

@@ -236,15 +236,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <input
                 type="text"
                 required
-                placeholder="Ex: TRADING2026"
+                placeholder={lang === 'ro' ? 'Cod primit de la administrator' : 'Code provided by an administrator'}
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
                 className="w-full bg-[#040813] border border-amber-400/30 rounded-xl py-2 px-3 text-amber-300 font-mono text-sm uppercase focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition placeholder:text-slate-600 shadow-inner"
               />
               <p className="text-[10px] text-slate-300 leading-tight">
                 {lang === 'ro'
-                  ? 'Introduceți codul primit de la persoana care v-a trimis link-ul (Ex: TRADING2026 sau VIP2026).'
-                  : 'Enter the invite code received from the person who shared the link (e.g., TRADING2026 or VIP2026).'}
+                  ? 'Introduceți codul de invitație activ primit de la administrator.'
+                  : 'Enter the active invitation code provided by an administrator.'}
               </p>
             </div>
           )}

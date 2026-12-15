@@ -1,6 +1,7 @@
 const https = require('https');
 
-const key = '71f880e1d2ef471664f3b6c04c6dc1e618f94e51f68c87522bc6dcbc0ca173a5';
+const key = process.env.LSE_REST_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+if (!key) throw new Error('Set LSE_REST_ANON_KEY before running this helper.');
 
 async function fetchHist(symbol) {
   return new Promise((resolve) => {
