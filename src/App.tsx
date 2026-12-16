@@ -1158,7 +1158,8 @@ export default function App() {
   const handleCloseTrade = async (signalId: string) => {
     const targetSig = reconciledSignals.find((s) => s.id === signalId) || signals.find((s) => s.id === signalId);
     if (!targetSig) return;
-    const isMt5Managed = Boolean(targetSig.accountSource === 'MT5' || targetSig.mt5Placed || Object.values(targetSig.placedAccounts || {}).some((a: any) => a?.platform === 'MT5'));
+    const isMt5Managed = Boolean(targetSig.accountSource === 'MT5' || targetSig.mt5Placed || targetSig.mt5Ticket || Object.values(targetSig.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
+      (Array.isArray(user?.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(targetSig.id) || String(o.signalId) === String(targetSig.signal_id)))));
     if (isMt5Managed) {
       const token = authToken || localStorage.getItem('market_ai_auth_token');
       if (token) {
@@ -1324,7 +1325,8 @@ export default function App() {
     setSignals((prev) =>
       prev.map((s) => {
         if (closingIds.includes(s.id)) {
-          const isMt5Managed = Boolean(s.accountSource === 'MT5' || s.mt5Placed || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5'));
+          const isMt5Managed = Boolean(s.accountSource === 'MT5' || s.mt5Placed || s.mt5Ticket || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
+            (Array.isArray(user?.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(s.id) || String(o.signalId) === String(s.signal_id)))));
           if (isMt5Managed) return { ...s, closeRequested: true, closeRequestedAt: nowIso };
           const liveQ = quotes[s.instrumentId];
           const exitPrice = liveQ && liveQ.price > 0 ? liveQ.price : (s.currentMarketPrice || s.entryPrice || 0);

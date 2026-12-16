@@ -1200,7 +1200,8 @@ app.post('/api/user/close-trade', async (req, res) => {
     user.signals = user.signals.map((s) => {
       if (s.id === signalId) {
         targetSig = s;
-        const signalIsMt5Managed = Boolean(s.accountSource === 'MT5' || s.mt5Placed || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5'));
+        const signalIsMt5Managed = Boolean(s.accountSource === 'MT5' || s.mt5Placed || s.mt5Ticket || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
+          (Array.isArray(user.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(s.id) || String(o.signalId) === String(s.signal_id)))));
         if (signalIsMt5Managed) return { ...s, closeRequested: true, closeRequestedAt: nowIso };
         const finalExit = exitPrice || s.currentMarketPrice || s.entryPrice;
         const isBuy = (s.type || '').toUpperCase().includes('BUY');
@@ -1231,7 +1232,8 @@ app.post('/api/user/close-trade', async (req, res) => {
 
   const isMt5Managed = Boolean(targetSig && (
     targetSig.accountSource === 'MT5' || targetSig.mt5Placed || targetSig.mt5Ticket ||
-    Object.values(targetSig.placedAccounts || {}).some((a: any) => a?.platform === 'MT5')
+    Object.values(targetSig.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
+    (Array.isArray(user.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(targetSig.id) || String(o.signalId) === String(targetSig.signal_id))))
   ));
   if (isMt5Managed && targetSig) {
     const accountIds = Object.entries(targetSig.placedAccounts || {}).filter(([, a]: any) => a?.platform === 'MT5').map(([id]) => id);
@@ -1340,7 +1342,8 @@ app.post('/api/user/close-all-trades', async (req, res) => {
 
   const nowIso = new Date().toISOString();
   const mt5SignalsToClose = (user.signals || []).filter((s: any) => targetIds.includes(String(s.id)) &&
-    (s.accountSource === 'MT5' || s.mt5Placed || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5')));
+    (s.accountSource === 'MT5' || s.mt5Placed || s.mt5Ticket || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
+      (Array.isArray(user.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(s.id) || String(o.signalId) === String(s.signal_id))))));
   user.mt5CloseRequests = user.mt5CloseRequests || {};
   for (const sig of mt5SignalsToClose) {
     const accountIds = Object.entries(sig.placedAccounts || {}).filter(([, a]: any) => a?.platform === 'MT5').map(([id]) => id);
@@ -7921,11 +7924,38 @@ app.post('/api/mt5/account', async (req, res) => {
 
     // Detect pending limit orders that were cancelled/deleted directly from MT5 (e.g. user clicked X on Buy Limit / Sell Limit)
     if (Array.isArray(orders)) {
+      const previousOrders = Array.isArray(matchedUser.mt5OpenOrders) ? matchedUser.mt5OpenOrders : [];
       matchedUser.mt5OpenOrders = orders;
       didChange = true;
 
       const currentOrderSigIds = new Set(orders.map((o: any) => String(o?.signalId || '')));
       const currentPosSigIds = new Set((positions || []).map((p: any) => String(p?.signalId || '')));
+
+      // Reconcile pending-order deletions even when MT5's transaction callback missed the event.
+      // A disappeared pending order must never be treated as a filled trade with calculated PnL.
+      if (Array.isArray(matchedUser.signals)) {
+        for (const oldOrder of previousOrders) {
+          const oldSignalId = String(oldOrder?.signalId || '');
+          if (!oldSignalId || currentOrderSigIds.has(oldSignalId) || currentPosSigIds.has(oldSignalId)) continue;
+          const signal = matchedUser.signals.find((sig: any) => String(sig.id) === oldSignalId || String(sig.signal_id) === oldSignalId);
+          if (!signal || signal.isEntryTriggered || String(signal.executionType || '').toUpperCase().includes('MARKET')) continue;
+          const sameSymbolPosition = (positions || []).some((p: any) => p?.symbol && oldOrder?.symbol && symbolsMatch(signal.instrumentId, signal.symbol, p.symbol));
+          if (sameSymbolPosition) continue;
+          signal.status = 'CANCELLED';
+          signal.outcomeStatus = 'CANCELLED';
+          signal.firstHitMilestone = 'CANCELLED';
+          signal.cancelReasonRo = 'Ordin pending anulat sau șters din MT5';
+          signal.closedAt = signal.closedAt || new Date().toISOString();
+          delete signal.pnl;
+          delete signal.realizedProfit;
+          delete signal.liveProfit;
+          delete signal.exitPrice;
+          if (Array.isArray(matchedUser.tradeJournal)) {
+            matchedUser.tradeJournal = matchedUser.tradeJournal.filter((j: any) => j?.linkedSignalId !== signal.id && j?.id !== `sig_journal_${signal.id}`);
+          }
+          didChange = true;
+        }
+      }
 
       // Signals actively waiting as pending limit/stop orders in MT5
       if (Array.isArray(matchedUser.signals)) {
