@@ -1160,7 +1160,11 @@ export default function App() {
     if (!targetSig) return;
     const isMt5Managed = Boolean(targetSig.accountSource === 'MT5' || targetSig.mt5Placed || targetSig.mt5Ticket || Object.values(targetSig.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
       (Array.isArray(user?.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(targetSig.id) || String(o.signalId) === String(targetSig.signal_id)))));
-    if (isMt5Managed) {
+    const executionType = String(targetSig.executionType || '').toUpperCase();
+    const isUnfilledPending = !targetSig.isEntryTriggered &&
+      !executionType.includes('MARKET') &&
+      (/LIMIT|STOP/.test(executionType) || targetSig.outcomeStatus === 'PENDING');
+    if (isMt5Managed || isUnfilledPending) {
       const token = authToken || localStorage.getItem('market_ai_auth_token');
       if (token) {
         try {
@@ -1169,7 +1173,17 @@ export default function App() {
             body: JSON.stringify({ signalId }),
           });
           if (!response.ok) throw new Error(`Close request failed (${response.status})`);
-          setSignals((prev) => prev.map((s) => s.id === signalId ? { ...s, closeRequested: true, closeRequestedAt: new Date().toISOString() } : s));
+          const requestedAt = new Date().toISOString();
+          setSignals((prev) => prev.map((s) => s.id !== signalId ? s : isMt5Managed
+            ? { ...s, closeRequested: true, closeRequestedAt: requestedAt, ...(isUnfilledPending ? { pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined } : {}) }
+            : { ...s, status: 'CANCELLED', outcomeStatus: 'CANCELLED', cancelReasonRo: 'Anulat înainte de activare (entry neatins)', cancelReasonEn: 'Cancelled before activation (entry not reached)', closedAt: requestedAt, pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined, isManualClose: false, closedManually: false }));
+          if (isUnfilledPending) {
+            setManualTrades((prev) => {
+              const next = prev.filter((t: any) => t.linkedSignalId !== signalId && t.id !== `sig_journal_${signalId}`);
+              try { localStorage.setItem(getUserStorageKey(LOCAL_STORAGE_MANUAL_TRADES_KEY, user?.id), JSON.stringify(next)); } catch (e) {}
+              return next;
+            });
+          }
         } catch (err) { console.warn('MT5 close request failed:', err); }
       }
       return;
@@ -1315,6 +1329,10 @@ export default function App() {
     if (activeSigs.length === 0) return;
 
     const closingIds = activeSigs.map((s) => s.id);
+    const pendingClosingIds = new Set(activeSigs.filter((s) => {
+      const executionType = String(s.executionType || '').toUpperCase();
+      return !s.isEntryTriggered && !executionType.includes('MARKET') && (/LIMIT|STOP/.test(executionType) || s.outcomeStatus === 'PENDING');
+    }).map((s) => s.id));
     const nowIso = new Date().toISOString();
     const accountBalance = user?.accountBalance || 100000;
     const riskPerTrade = user?.riskSettings?.riskPerTrade ?? 1.0;
@@ -1327,7 +1345,12 @@ export default function App() {
         if (closingIds.includes(s.id)) {
           const isMt5Managed = Boolean(s.accountSource === 'MT5' || s.mt5Placed || s.mt5Ticket || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
             (Array.isArray(user?.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(s.id) || String(o.signalId) === String(s.signal_id)))));
-          if (isMt5Managed) return { ...s, closeRequested: true, closeRequestedAt: nowIso };
+          const executionType = String(s.executionType || '').toUpperCase();
+          const isUnfilledPending = !s.isEntryTriggered && !executionType.includes('MARKET') && (/LIMIT|STOP/.test(executionType) || s.outcomeStatus === 'PENDING');
+          if (isMt5Managed) return { ...s, closeRequested: true, closeRequestedAt: nowIso, ...(isUnfilledPending ? { pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined } : {}) };
+          if (isUnfilledPending) {
+            return { ...s, status: 'CANCELLED', outcomeStatus: 'CANCELLED', cancelReasonRo: 'Anulat înainte de activare (entry neatins)', cancelReasonEn: 'Cancelled before activation (entry not reached)', closedAt: nowIso, pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined, isManualClose: false, closedManually: false };
+          }
           const liveQ = quotes[s.instrumentId];
           const exitPrice = liveQ && liveQ.price > 0 ? liveQ.price : (s.currentMarketPrice || s.entryPrice || 0);
           const isBuy = (s.type || '').toUpperCase().includes('BUY');
@@ -1407,13 +1430,15 @@ export default function App() {
     );
 
     // Save all to manualTrades
-    if (createdJournalEntries.length > 0) {
+    if (createdJournalEntries.length > 0 || pendingClosingIds.size > 0) {
       setManualTrades((prev) => {
         const existingMap = new Map(prev.map((t) => [t.id, t]));
         for (const e of createdJournalEntries) {
           existingMap.set(e.id, e);
         }
-        const updated = Array.from(existingMap.values()).filter((t) => !isDemoOrSampleTrade(t));
+        const updated = Array.from(existingMap.values()).filter((t: any) => !isDemoOrSampleTrade(t) &&
+          !pendingClosingIds.has(String(t.linkedSignalId || '').trim()) &&
+          !Array.from(pendingClosingIds).some((id) => t.id === `sig_journal_${id}`));
         try {
           localStorage.setItem(getUserStorageKey(LOCAL_STORAGE_MANUAL_TRADES_KEY, user?.id), JSON.stringify(updated));
         } catch (e) {}

@@ -1200,9 +1200,12 @@ app.post('/api/user/close-trade', async (req, res) => {
     user.signals = user.signals.map((s) => {
       if (s.id === signalId) {
         targetSig = s;
+        const executionType = String(s.executionType || '').toUpperCase();
+        const isUnfilledPending = !s.isEntryTriggered && !executionType.includes('MARKET') && (/LIMIT|STOP/.test(executionType) || s.outcomeStatus === 'PENDING');
         const signalIsMt5Managed = Boolean(s.accountSource === 'MT5' || s.mt5Placed || s.mt5Ticket || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
           (Array.isArray(user.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(s.id) || String(o.signalId) === String(s.signal_id)))));
         if (signalIsMt5Managed) return { ...s, closeRequested: true, closeRequestedAt: nowIso };
+        if (isUnfilledPending) return { ...s, status: 'CANCELLED', outcomeStatus: 'CANCELLED', firstHitMilestone: 'CANCELLED', cancelReasonRo: 'Anulat înainte de activare (entry neatins)', cancelReasonEn: 'Cancelled before activation (entry not reached)', closedAt: nowIso, pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined, isManualClose: false, closedManually: false };
         const finalExit = exitPrice || s.currentMarketPrice || s.entryPrice;
         const isBuy = (s.type || '').toUpperCase().includes('BUY');
         const riskDist = Math.max(0.0001, Math.abs(s.entryPrice - s.stopLoss));
@@ -1235,6 +1238,8 @@ app.post('/api/user/close-trade', async (req, res) => {
     Object.values(targetSig.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
     (Array.isArray(user.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(targetSig.id) || String(o.signalId) === String(targetSig.signal_id))))
   ));
+  const isUnfilledPending = Boolean(targetSig && !targetSig.isEntryTriggered && !String(targetSig.executionType || '').toUpperCase().includes('MARKET') &&
+    (/LIMIT|STOP/.test(String(targetSig.executionType || '').toUpperCase()) || targetSig.outcomeStatus === 'PENDING'));
   if (isMt5Managed && targetSig) {
     const accountIds = Object.entries(targetSig.placedAccounts || {}).filter(([, a]: any) => a?.platform === 'MT5').map(([id]) => id);
     const ids = accountIds.length ? accountIds : ['acc_1'];
@@ -1244,9 +1249,26 @@ app.post('/api/user/close-trade', async (req, res) => {
     }
     targetSig.closeRequested = true;
     targetSig.closeRequestedAt = nowIso;
+    if (isUnfilledPending) {
+      user.signals = (user.signals || []).map((s: any) => String(s.id) === String(signalId)
+        ? { ...s, pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined }
+        : s);
+      user.tradeJournal = (user.tradeJournal || []).filter((j: any) => j?.linkedSignalId !== signalId && j?.id !== `sig_journal_${signalId}`);
+    }
     await saveUsersDb(users, user.id);
     invalidateMt5SignalsCache(user.id);
     return res.json({ success: true, closeRequested: true, signalId: String(signalId) });
+  }
+
+  if (targetSig && !targetSig.isEntryTriggered && !String(targetSig.executionType || '').toUpperCase().includes('MARKET') &&
+      (/LIMIT|STOP/.test(String(targetSig.executionType || '').toUpperCase()) || targetSig.outcomeStatus === 'PENDING')) {
+    user.tradeJournal = (user.tradeJournal || []).filter((j: any) => j?.linkedSignalId !== signalId && j?.id !== `sig_journal_${signalId}`);
+    serverActiveSignals = serverActiveSignals.map((s) => s.id === signalId
+      ? { ...s, status: 'CANCELLED', outcomeStatus: 'CANCELLED', firstHitMilestone: 'CANCELLED', closedAt: nowIso, pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined }
+      : s);
+    await saveUsersDb(users, user.id);
+    invalidateMt5SignalsCache(user.id);
+    return res.json({ success: true, cancelled: true, signalId: String(signalId) });
   }
 
   // Update or insert into user.tradeJournal
@@ -1344,6 +1366,17 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   const mt5SignalsToClose = (user.signals || []).filter((s: any) => targetIds.includes(String(s.id)) &&
     (s.accountSource === 'MT5' || s.mt5Placed || s.mt5Ticket || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
       (Array.isArray(user.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(s.id) || String(o.signalId) === String(s.signal_id))))));
+  const pendingClosingIds = new Set((user.signals || []).filter((s: any) => {
+    const executionType = String(s?.executionType || '').toUpperCase();
+    return targetIds.includes(String(s?.id)) && s && !s.isEntryTriggered && !executionType.includes('MARKET') && (/LIMIT|STOP/.test(executionType) || s.outcomeStatus === 'PENDING');
+  }).map((s: any) => String(s.id)));
+  const nonMt5PendingIds = new Set((user.signals || []).filter((s: any) => {
+    const executionType = String(s?.executionType || '').toUpperCase();
+    const isPending = s && !s.isEntryTriggered && !executionType.includes('MARKET') && (/LIMIT|STOP/.test(executionType) || s.outcomeStatus === 'PENDING');
+    const isMt5 = s && (s.accountSource === 'MT5' || s.mt5Placed || s.mt5Ticket || Object.values(s.placedAccounts || {}).some((a: any) => a?.platform === 'MT5') ||
+      (Array.isArray(user.mt5OpenOrders) && user.mt5OpenOrders.some((o: any) => o?.signalId && (String(o.signalId) === String(s.id) || String(o.signalId) === String(s.signal_id)))));
+    return targetIds.includes(String(s?.id)) && isPending && !isMt5;
+  }).map((s: any) => String(s.id)));
   user.mt5CloseRequests = user.mt5CloseRequests || {};
   for (const sig of mt5SignalsToClose) {
     const accountIds = Object.entries(sig.placedAccounts || {}).filter(([, a]: any) => a?.platform === 'MT5').map(([id]) => id);
@@ -1357,7 +1390,8 @@ app.post('/api/user/close-all-trades', async (req, res) => {
   if (Array.isArray(user.signals)) {
     user.signals = user.signals.map((s) => {
       if (targetIds.includes(String(s.id))) {
-        if (mt5CloseIdSet.has(String(s.id))) return { ...s, closeRequested: true, closeRequestedAt: nowIso };
+        if (mt5CloseIdSet.has(String(s.id))) return { ...s, closeRequested: true, closeRequestedAt: nowIso, ...(pendingClosingIds.has(String(s.id)) ? { pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined } : {}) };
+        if (nonMt5PendingIds.has(String(s.id))) return { ...s, status: 'CANCELLED', outcomeStatus: 'CANCELLED', firstHitMilestone: 'CANCELLED', cancelReasonRo: 'Anulat înainte de activare (entry neatins)', cancelReasonEn: 'Cancelled before activation (entry not reached)', closedAt: nowIso, pnl: undefined, realizedProfit: undefined, liveProfit: undefined, exitPrice: undefined, isManualClose: false, closedManually: false };
         const matchingJournal = Array.isArray(journalEntries) ? journalEntries.find((j: any) => j && (j.linkedSignalId === String(s.id) || j.id === `sig_journal_${s.id}`)) : null;
         const finalExit = matchingJournal?.exitPrice || s.currentMarketPrice || s.entryPrice || 0;
         const finalPnl = matchingJournal?.pnl ?? s.pnl;
@@ -1382,11 +1416,18 @@ app.post('/api/user/close-all-trades', async (req, res) => {
 
   // Update or insert into user.tradeJournal
   if (!user.tradeJournal) user.tradeJournal = [];
+  if (pendingClosingIds.size > 0) {
+    user.tradeJournal = user.tradeJournal.filter((j: any) =>
+      !pendingClosingIds.has(String(j?.linkedSignalId || '')) &&
+      !Array.from(pendingClosingIds).some((id) => j?.id === `sig_journal_${id}`)
+    );
+  }
   const delSetCloseAll = new Set(user.deletedJournalTradeIds || []);
   if (Array.isArray(journalEntries)) {
     for (const jEntry of journalEntries) {
       if (!jEntry) continue;
       if (jEntry.linkedSignalId && mt5CloseIdSet.has(String(jEntry.linkedSignalId))) continue;
+      if (jEntry.linkedSignalId && nonMt5PendingIds.has(String(jEntry.linkedSignalId))) continue;
       if (delSetCloseAll.has(jEntry.id) || (jEntry.linkedSignalId && delSetCloseAll.has(jEntry.linkedSignalId)) || delSetCloseAll.has(`sig_journal_${jEntry.id}`)) {
         continue;
       }
